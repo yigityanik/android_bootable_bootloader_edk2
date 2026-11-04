@@ -1366,9 +1366,28 @@ LoadImageAndAuthVB2 (BootInfo *Info)
   }
   Data.SystemVersion = (OSVersion & 0xFFFFF800) >> 11;
 
-  GUARD_OUT (KeyMasterSetRotAndBootState (&Data));
+Status = KeyMasterSetRotAndBootState (&Data);
+  if (EFI_ERROR (Status)) {
+    if (IsOemRelockPermissive ()) {
+      DEBUG ((EFI_D_WARN, "VB2: KeyMasterSetRotAndBootState failed in relock mode, ignoring error: %r\n", Status));
+      Status = EFI_SUCCESS;
+    } else {
+      goto out;
+    }
+  }
+
   ComputeVbMetaDigest (SlotData, (CHAR8 *)&Digest);
-  GUARD_OUT (SetVerifiedBootHash ((CONST CHAR8 *)&Digest, sizeof(Digest)));
+  
+  Status = SetVerifiedBootHash ((CONST CHAR8 *)&Digest, sizeof(Digest));
+  if (EFI_ERROR (Status)) {
+    if (IsOemRelockPermissive ()) {
+      DEBUG ((EFI_D_WARN, "VB2: SetVerifiedBootHash failed in relock mode, ignoring error: %r\n", Status));
+      Status = EFI_SUCCESS;
+    } else {
+      goto out;
+    }
+  }
+
   DEBUG ((EFI_D_INFO, "VB2: Authenticate complete! boot state is: %a\n",
           VbSn[Info->BootState].name));
 
