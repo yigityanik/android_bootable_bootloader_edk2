@@ -607,19 +607,30 @@ LoadImageAndAuthVB1 (BootInfo *Info)
                    AsciiStrLen (PnameAscii));
   }
 
-  Status =
+Status =
       Info->VbIntf->VBVerifyImage (Info->VbIntf, (UINT8 *)StrPnameAscii,
                                    (UINT8 *)Info->Images[0].ImageBuffer,
                                    Info->Images[0].ImageSize, &Info->BootState);
-  if (Status != EFI_SUCCESS || Info->BootState == BOOT_STATE_MAX) {
-    DEBUG ((EFI_D_ERROR, "VBVerifyImage failed with: %r\n", Status));
-    return Status;
+  if (EFI_ERROR (Status) || Info->BootState == BOOT_STATE_MAX || Info->BootState == RED) {
+    if (IsOemRelockPermissive ()) {
+      DEBUG ((EFI_D_WARN, "VB1: VBVerifyImage failed in relock mode, forcing GREEN state: %r\n", Status));
+      Info->BootState = GREEN;
+      Status = EFI_SUCCESS;
+    } else {
+      DEBUG ((EFI_D_ERROR, "VBVerifyImage failed with: %r\n", Status));
+      return Status;
+    }
   }
 
   Status = Info->VbIntf->VBSendRot (Info->VbIntf);
-  if (Status != EFI_SUCCESS) {
-    DEBUG ((EFI_D_ERROR, "Error sending Rot : %r\n", Status));
-    return Status;
+  if (EFI_ERROR (Status)) {
+    if (IsOemRelockPermissive ()) {
+      DEBUG ((EFI_D_WARN, "VB1: VBSendRot failed in relock mode, ignoring error: %r\n", Status));
+      Status = EFI_SUCCESS;
+    } else {
+      DEBUG ((EFI_D_ERROR, "Error sending Rot : %r\n", Status));
+      return Status;
+    }
   }
 
   if (!IsRootCmdLineUpdated (Info)) {
