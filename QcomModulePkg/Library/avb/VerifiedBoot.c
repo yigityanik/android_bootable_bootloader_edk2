@@ -613,7 +613,11 @@ Status =
                                    Info->Images[0].ImageSize, &Info->BootState);
   
   if (IsOemRelockPermissive ()) {
-    DEBUG ((EFI_D_WARN, "VB1: Bypassing VBVerifyImage signature check entirely in relock mode\n"));
+    if (Status != EFI_SUCCESS || Info->BootState == RED ||
+        Info->BootState == BOOT_STATE_MAX) {
+      DEBUG ((EFI_D_WARN,
+              "VB1: Ignoring image verification failure in relock mode\n"));
+    }
     Info->BootState = GREEN;
     Status = EFI_SUCCESS;
   } else if (Status != EFI_SUCCESS || Info->BootState == BOOT_STATE_MAX) {
@@ -652,7 +656,7 @@ Status =
   }
   GUARD (AppendVBCommonCmdLine (Info));
   GUARD (AppendVBCmdLine (Info, VerityMode));
-  GUARD (AppendVBCmdLine (Info, VbVm[IsEnforcing ()].name));
+  GUARD (AppendVBCmdLine (Info, VbVm[IsEnforcing () && !IsOemRelockPermissive ()].name));
 
   Info->VBData = NULL;
   return Status;
@@ -1125,16 +1129,25 @@ LoadImageAndAuthVB2 (BootInfo *Info)
   if (UpdateRollback) {
     Status = UpdateRollbackSyscall ();
     if (Status != EFI_SUCCESS) {
-      DEBUG ((EFI_D_ERROR, "LoadImageAndAuthVB2: Error int TZ Rollback Version "
-               "syscall; ScmCall Status: (0x%x)\r\n", Status));
-      return Status;
+      if (IsRelockMode) {
+        DEBUG ((EFI_D_WARN,
+                "Ignoring rollback update failure in relock mode: %r\n",
+                Status));
+        Status = EFI_SUCCESS;
+      } else {
+        DEBUG ((EFI_D_ERROR, "LoadImageAndAuthVB2: Error int TZ Rollback Version "
+                 "syscall; ScmCall Status: (0x%x)\r\n", Status));
+        return Status;
+      }
     }
   }
 
   DEBUG ((EFI_D_VERBOSE, "Slot: %a, allow verification error: %a\n", SlotSuffix,
           BooleanString[AllowVerificationError].name));
 
-  if (FixedPcdGetBool (AllowEio)) {
+  if (IsRelockMode) {
+    VerityFlags = AVB_HASHTREE_ERROR_MODE_LOGGING;
+  } else if (FixedPcdGetBool (AllowEio)) {
     VerityFlags = IsEnforcing () ? AVB_HASHTREE_ERROR_MODE_RESTART
                                  : AVB_HASHTREE_ERROR_MODE_EIO;
   } else {
@@ -1721,8 +1734,14 @@ LoadImageAndAuth (BootInfo *Info)
     DEBUG ((EFI_D_VERBOSE, "Sending Milestone Call\n"));
     Status = Info->VbIntf->VBSendMilestone (Info->VbIntf);
     if (Status != EFI_SUCCESS) {
-      DEBUG ((EFI_D_ERROR, "Error sending milestone call to TZ\n"));
-      return Status;
+      if (IsOemRelockPermissive ()) {
+        DEBUG ((EFI_D_WARN,
+                "Ignoring milestone failure in relock mode: %r\n", Status));
+        Status = EFI_SUCCESS;
+      } else {
+        DEBUG ((EFI_D_ERROR, "Error sending milestone call to TZ\n"));
+        return Status;
+      }
     }
   }
   return Status;
