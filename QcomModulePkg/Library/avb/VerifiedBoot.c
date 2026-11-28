@@ -631,15 +631,20 @@ Status =
     return Status;
   }
 
-  if (IsOemRelockPermissive ()) {
-    DEBUG ((EFI_D_WARN, "VB1: Skipping VBSendRot completely in relock mode to prevent TEE rejections\n"));
-    Status = EFI_SUCCESS;
-  } else {
-    Status = Info->VbIntf->VBSendRot (Info->VbIntf);
-    if (EFI_ERROR (Status)) {
+  /* Always send RoT so TZ holds a consistent state before the milestone call;
+   * in relock mode a rejection is only logged. */
+  Status = Info->VbIntf->VBSendRot (Info->VbIntf);
+  if (EFI_ERROR (Status)) {
+    if (IsOemRelockPermissive ()) {
+      DEBUG ((EFI_D_WARN, "VB1: VBSendRot failed in relock mode, "
+                          "ignoring error: %r\n", Status));
+      Status = EFI_SUCCESS;
+    } else {
       DEBUG ((EFI_D_ERROR, "Error sending Rot : %r\n", Status));
       return Status;
     }
+  } else if (IsOemRelockPermissive ()) {
+    DEBUG ((EFI_D_WARN, "VB1: VBSendRot succeeded in relock mode\n"));
   }
 
   if (!IsRootCmdLineUpdated (Info)) {
