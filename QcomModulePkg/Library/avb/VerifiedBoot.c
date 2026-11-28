@@ -592,8 +592,14 @@ LoadImageAndAuthVB1 (BootInfo *Info)
   Status = Info->VbIntf->VBDeviceInit (Info->VbIntf,
                                        (device_info_vb_t *)&DevInfo_vb);
   if (Status != EFI_SUCCESS) {
-    DEBUG ((EFI_D_ERROR, "Error during VBDeviceInit: %r\n", Status));
-    return Status;
+    if (IsOemRelockPermissive ()) {
+      DEBUG ((EFI_D_WARN, "VB1: VBDeviceInit failed in relock mode, "
+                          "ignoring error: %r\n", Status));
+      Status = EFI_SUCCESS;
+    } else {
+      DEBUG ((EFI_D_ERROR, "Error during VBDeviceInit: %r\n", Status));
+      return Status;
+    }
   }
 
   AsciiStrnCpyS (StrPnameAscii, ARRAY_SIZE (StrPnameAscii), "/",
@@ -1275,11 +1281,14 @@ LoadImageAndAuthVB2 (BootInfo *Info)
   }
 
   if (Info->NumLoadedImages < NumRequestedPartition) {
-    DEBUG ((EFI_D_ERROR, "ERROR: AvbSlotVerify slot data error: num of "
-                         "loaded partitions %d, requested %d\n",
+    DEBUG ((IsRelockMode ? EFI_D_WARN : EFI_D_ERROR,
+            "AvbSlotVerify slot data: num of "
+            "loaded partitions %d, requested %d\n",
             Info->NumLoadedImages, NumRequestedPartition));
-    Status = EFI_LOAD_ERROR;
-    goto out;
+    if (!IsRelockMode) {
+      Status = EFI_LOAD_ERROR;
+      goto out;
+    }
   }
 
   DEBUG ((EFI_D_VERBOSE, "Total loaded partition %d\n", Info->NumLoadedImages));
@@ -1351,7 +1360,17 @@ LoadImageAndAuthVB2 (BootInfo *Info)
   Data.PublicKeyLength = UserData->PublicKeyLen;
   Data.PublicKey = UserData->PublicKey;
 
-  GUARD_OUT (KeyMasterGetDateSupport (&DateSupport));
+  Status = KeyMasterGetDateSupport (&DateSupport);
+  if (EFI_ERROR (Status)) {
+    if (IsRelockMode) {
+      DEBUG ((EFI_D_WARN, "VB2: KeyMasterGetDateSupport failed in relock "
+                          "mode, ignoring error: %r\n", Status));
+      DateSupport = FALSE;
+      Status = EFI_SUCCESS;
+    } else {
+      goto out;
+    }
+  }
 
   if (BootImgHdr->header_version >= BOOT_HEADER_VERSION_THREE) {
     OSVersion = ((boot_img_hdr_v3 *)(ImageBuffer))->os_version;
@@ -1429,7 +1448,10 @@ out:
       avb_free (VBData);
     }
     Info->BootState = RED;
-    if (Info->MultiSlotBoot) {
+    if (IsRelockMode) {
+      /* Do not burn the slot / swap slots because of a relock-mode error. */
+      DEBUG ((EFI_D_WARN, "Relock mode: not marking slot unbootable\n"));
+    } else if (Info->MultiSlotBoot) {
       HandleActiveSlotUnbootable ();
       /* HandleActiveSlotUnbootable should have swapped slots and
        * reboot the device. If no bootable slot found, enter fastboot
@@ -1724,7 +1746,7 @@ LoadImageAndAuth (BootInfo *Info)
     Status = MdtpProtocol->MdtpDeactivate (MdtpProtocol, FALSE);
   }
 
-  if (IsUnlocked () && Status != EFI_SUCCESS) {
+  if ((IsUnlocked () || IsOemRelockPermissive ()) && Status != EFI_SUCCESS) {
     DEBUG ((EFI_D_ERROR, "LoadImageAndAuth failed %r\n", Status));
     return Status;
   }
