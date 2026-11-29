@@ -28,18 +28,19 @@
 #include "AutoGen.h"
 #include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
+#include <Library/Board.h>
 #include <Library/DebugLib.h>
 #include <Library/DeviceInfo.h>
 #include <Library/DrawUI.h>
-#include <Library/FastbootWarningIcon.h>
-#include <Library/FastbootKeyIcons.h>
 #include <Library/FastbootMenu.h>
+#include <Library/LinuxLoaderLib.h>
 #include <Library/MemoryAllocationLib.h>
 #include <Library/MenuKeysDetection.h>
 #include <Library/PartitionTableUpdate.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UpdateDeviceTree.h>
 #include <Library/BootLinux.h>
+#include <Protocol/EFICardInfo.h>
 #include <Protocol/EFIVerifiedBoot.h>
 #include <Uefi.h>
 
@@ -47,8 +48,43 @@
 #define BOOTLOADER_VERSION "unknown"
 #endif
 
+#define FASTBOOT_COLOR_WHITE 0xFFFFFF
+#define FASTBOOT_COLOR_RED   0xFF0000
+#define FASTBOOT_COLOR_GREEN 0x00FF00
+#define FASTBOOT_COLOR_GRAY  0xA3A3A3
+
+#define FASTBOOT_INFO_X           72
+#define FASTBOOT_INFO_BASELINE    1300
+#define FASTBOOT_TITLE_GAP        20
+#define FASTBOOT_WARNING_X        72
+#define FASTBOOT_WARNING_Y        1120
+#define FASTBOOT_HINT_X           670
+#define FASTBOOT_HINT_BASELINE    870
+#define FASTBOOT_MENU_MARGIN      140
+#define FASTBOOT_MENU_CAP_OFFSET  13
+
+typedef struct {
+  UINT16 Id;
+  CONST CHAR8 *Name;
+} STORAGE_VENDOR;
+
+STATIC CONST STORAGE_VENDOR mStorageVendors[] = {
+    {0x0011, "Toshiba"},
+    {0x0013, "Micron"},
+    {0x0015, "Samsung"},
+    {0x0045, "SanDisk"},
+    {0x0070, "Kingston"},
+    {0x0090, "SK Hynix"},
+    {0x009B, "YMTC"},
+    {0x00D6, "Foresee"},
+    {0x012C, "Micron"},
+    {0x0198, "Kioxia"},
+    {0x01AD, "SK Hynix"},
+    {0x01CE, "Samsung"},
+};
 
 STATIC OPTION_MENU_INFO gMenuInfo;
+STATIC CONST CHAR8 *mEnterReason = "unknown";
 
 STATIC MENU_MSG_INFO mFastbootOptionTitle[] = {
     {{"Start"},
@@ -59,39 +95,51 @@ STATIC MENU_MSG_INFO mFastbootOptionTitle[] = {
      0,
      RESTART},
 
-    {{"Restart"},
+    {{"Restart Bootloader"},
      BIG_FACTOR,
-     BGR_RED,
+     BGR_WHITE,
      BGR_BLACK,
      OPTION_ITEM,
      0,
      FASTBOOT},
 
-    {{"Recovery"},
+    {{"Recovery Mode"},
      BIG_FACTOR,
-     BGR_GREEN,
+     BGR_WHITE,
      BGR_BLACK,
      OPTION_ITEM,
      0,
      RECOVER},
 
-    {{"EDL"},
+    {{"EDL Mode"},
      BIG_FACTOR,
-     BGR_YELLOW,
+     BGR_WHITE,
      BGR_BLACK,
      OPTION_ITEM,
      0,
      EDL},
 
-    {{"Shutdown"},
+    {{"Power off"},
      BIG_FACTOR,
-     BGR_RED,
+     BGR_WHITE,
      BGR_BLACK,
      OPTION_ITEM,
      0,
      POWEROFF},
 };
 
+VOID
+SetFastbootEnterReason (CONST CHAR8 *Reason)
+{
+  if (Reason != NULL)
+    mEnterReason = Reason;
+}
+
+STATIC UINT32
+GetPowerKeyY (VOID)
+{
+  return GetScreenHeight () * 230 / 1000;
+}
 
 /**
   Update the fastboot option item
@@ -100,86 +148,154 @@ STATIC MENU_MSG_INFO mFastbootOptionTitle[] = {
   @retval EFI_SUCCESS	 The entry point is executed successfully.
   @retval other		 Some error occurs when executing this entry point.
  **/
-
-STATIC EFI_STATUS
-DrawFastbootTextAt (CONST CHAR8 *Text,
-                    UINT32 X,
-                    UINT32 Y,
-                    UINT32 Scale,
-                    UINT32 FgColor,
-                    UINT32 *TextHeight)
-{
-  return DrawFastbootBitmapText (
-      Text,
-      X,
-      Y,
-      Scale == BIG_FACTOR,
-      FgColor,
-      TextHeight);
-}
-
-
 EFI_STATUS
 UpdateFastbootOptionItem (UINT32 OptionItem, UINT32 *pLocation)
 {
-  EFI_STATUS Status;
-  UINT32 Width = GetScreenWidth ();
-  UINT32 Height = GetScreenHeight ();
-  UINT32 RightArrowX;
-  UINT32 ActionRightX;
-  UINT32 ActionX;
-  UINT32 ActionY;
-  UINT32 ClearX;
-  UINT32 TextWidth;
-  UINT32 Color;
+  UINT32 RightX;
+  UINT32 Baseline;
+  UINT32 MaxWidth = 0;
+  UINT32 Width;
+  UINT32 i;
 
   if (OptionItem >= ARRAY_SIZE (mFastbootOptionTitle))
     return EFI_INVALID_PARAMETER;
 
-  RightArrowX =
-      Width - FASTBOOT_KEY_ICON_WIDTH - (Width * 1 / 100);
+  RightX = GetScreenWidth () - FASTBOOT_MENU_MARGIN;
+  Baseline = GetPowerKeyY () + FASTBOOT_MENU_CAP_OFFSET;
 
-  ActionY = (Height * 230 / 1000) - 24;
+  for (i = 0; i < ARRAY_SIZE (mFastbootOptionTitle); i++) {
+    Width = GetFastbootTextWidth (mFastbootOptionTitle[i].Msg,
+                                  FASTBOOT_TEXT_LARGE);
+    if (Width > MaxWidth)
+      MaxWidth = Width;
+  }
 
-  /*
-   * Right-align every action label against the power arrow.
-   * Keep a constant gap between the text and the arrow.
-   */
-  ActionRightX = RightArrowX - 16;
+  FillRect (RightX - MaxWidth,
+            Baseline - GetFastbootTextAscent (FASTBOOT_TEXT_LARGE),
+            MaxWidth, GetFastbootTextHeight (FASTBOOT_TEXT_LARGE), BGR_BLACK);
 
-  TextWidth = GetFastbootBitmapTextWidth (
-      mFastbootOptionTitle[OptionItem].Msg,
-      FALSE);
-
-  ActionX = ActionRightX - TextWidth;
-
-  Color = mFastbootOptionTitle[OptionItem].FgColor;
-
-  /*
-   * Always clear the complete action area so switching from
-   * a long label to a short one cannot leave stale pixels.
-   */
-  ClearX = RightArrowX - 220;
-
-  FillRect (
-      ClearX,
-      ActionY - 4,
-      RightArrowX - ClearX,
-      56,
-      BGR_BLACK);
-
-  Status = DrawFastbootTextAt (
-      mFastbootOptionTitle[OptionItem].Msg,
-      ActionX,
-      ActionY,
-      COMMON_FACTOR,
-      Color,
-      NULL);
+  Width = GetFastbootTextWidth (mFastbootOptionTitle[OptionItem].Msg,
+                                FASTBOOT_TEXT_LARGE);
 
   if (pLocation != NULL)
-    *pLocation = ActionY;
+    *pLocation = Baseline;
 
-  return Status;
+  return DrawFastbootText (mFastbootOptionTitle[OptionItem].Msg,
+                           FASTBOOT_TEXT_LARGE, RightX - Width, Baseline,
+                           FASTBOOT_COLOR_WHITE);
+}
+
+STATIC VOID
+DrawInfoLine (CONST CHAR8 *Label,
+              CONST CHAR8 *Value,
+              UINT32 ValueColor,
+              UINT32 *Baseline)
+{
+  UINT32 LabelWidth;
+
+  DrawFastbootText (Label, FASTBOOT_TEXT_LARGE, FASTBOOT_INFO_X, *Baseline,
+                    FASTBOOT_COLOR_WHITE);
+
+  LabelWidth = GetFastbootTextWidth (Label, FASTBOOT_TEXT_LARGE);
+  DrawFastbootText (Value, FASTBOOT_TEXT_LARGE, FASTBOOT_INFO_X + LabelWidth,
+                    *Baseline, ValueColor);
+
+  *Baseline += GetFastbootLineHeight (FASTBOOT_TEXT_LARGE);
+}
+
+STATIC VOID
+GetDramInfo (CHAR8 *Buffer, UINTN Size)
+{
+  RamPartitionEntry *RamPartitions = NULL;
+  UINT32 NumPartitions = 0;
+  UINT64 Total = 0;
+  UINT32 i;
+
+  if (EFI_ERROR (ReadRamPartitions (&RamPartitions, &NumPartitions))) {
+    AsciiStrCpyS (Buffer, Size, "unknown");
+    return;
+  }
+
+  for (i = 0; i < NumPartitions; i++)
+    Total += RamPartitions[i].AvailableLength;
+
+  AsciiSPrint (Buffer, Size, "%luGB", (Total + SIZE_1GB - 1) / SIZE_1GB);
+}
+
+STATIC CONST CHAR8 *
+GetStorageVendor (UINT16 Id)
+{
+  UINTN i;
+
+  for (i = 0; i < ARRAY_SIZE (mStorageVendors); i++) {
+    if (mStorageVendors[i].Id == Id)
+      return mStorageVendors[i].Name;
+  }
+
+  return "unknown";
+}
+
+STATIC UINT64
+GetStorageSizeGb (MemCardType Type)
+{
+  HandleInfo HandleInfoList[1];
+  UINT32 MaxHandles = ARRAY_SIZE (HandleInfoList);
+  PartiSelectFilter HandleFilter;
+  EFI_BLOCK_IO_PROTOCOL *BlkIo;
+  UINT64 Bytes;
+  UINT64 Gb = 1;
+
+  HandleFilter.RootDeviceType =
+      Type == UFS ? &gEfiUfsLU0Guid : &gEfiEmmcUserPartitionGuid;
+  HandleFilter.PartitionType = NULL;
+  HandleFilter.VolumeName = NULL;
+  HandleFilter.PartitionLabel = NULL;
+
+  if (EFI_ERROR (GetBlkIOHandles (BLK_IO_SEL_MATCH_ROOT_DEVICE |
+                                      BLK_IO_SEL_SELECT_ROOT_DEVICE_ONLY,
+                                  &HandleFilter, HandleInfoList,
+                                  &MaxHandles)) ||
+      MaxHandles == 0)
+    return 0;
+
+  BlkIo = HandleInfoList[0].BlkIo;
+  if (BlkIo == NULL || BlkIo->Media == NULL)
+    return 0;
+
+  Bytes = (BlkIo->Media->LastBlock + 1) * BlkIo->Media->BlockSize;
+
+  while (Gb * SIZE_1GB < Bytes)
+    Gb <<= 1;
+
+  return Gb;
+}
+
+STATIC VOID
+DrawStorageLine (UINT32 *Baseline)
+{
+  EFI_MEM_CARDINFO_PROTOCOL *CardInfo;
+  MEM_CARD_INFO CardInfoData;
+  MemCardType Type = CheckRootDeviceType ();
+  CONST CHAR8 *Vendor = "unknown";
+  CHAR8 Value[MAX_RSP_SIZE];
+  UINT64 SizeGb;
+
+  if (Type != EMMC && Type != UFS)
+    return;
+
+  if (!EFI_ERROR (gBS->LocateProtocol (&gEfiMemCardInfoProtocolGuid, NULL,
+                                       (VOID **)&CardInfo)) &&
+      !EFI_ERROR (CardInfo->GetCardInfo (CardInfo, &CardInfoData)))
+    Vendor = GetStorageVendor (CardInfoData.mfr_id);
+
+  SizeGb = GetStorageSizeGb (Type);
+  if (SizeGb != 0)
+    AsciiSPrint (Value, sizeof (Value), "%luGB %a", SizeGb, Vendor);
+  else
+    AsciiSPrint (Value, sizeof (Value), "%a", Vendor);
+
+  DrawInfoLine (Type == UFS ? "UFS: " : "eMMC: ", Value, FASTBOOT_COLOR_WHITE,
+                Baseline);
 }
 
 /**
@@ -194,376 +310,80 @@ FastbootMenuShowScreen (OPTION_MENU_INFO *OptionMenuInfo)
   EFI_STATUS Status;
   UINT32 Width = GetScreenWidth ();
   UINT32 Height = GetScreenHeight ();
-  UINT32 LabelX;
-  UINT32 ColonX;
-  UINT32 ValueX;
-  UINT32 Y;
-  UINT32 Step;
-  UINT32 InstructionY;
-
-  UINT32 VolumeUpY;
-  UINT32 VolumeDownY;
-  UINT32 PowerY;
-  UINT32 LeftArrowX;
-  UINT32 RightArrowX;
-
-  UINT32 OptionItem;
+  UINT32 Baseline;
   UINT32 i;
-
-  CHAR8 Product[MAX_RSP_SIZE] = "";
   CHAR8 Serial[MAX_RSP_SIZE] = "";
-  CHAR8 SlotSuffixAscii[MAX_SLOT_SUFFIX_SZ] = "";
-
+  CHAR8 Dram[MAX_RSP_SIZE] = "";
+  CHAR8 SlotSuffix[MAX_SLOT_SUFFIX_SZ] = "";
   Slot CurrentSlot;
 
-  ZeroMem (
-      &OptionMenuInfo->Info,
-      sizeof (MENU_OPTION_ITEM_INFO));
+  ZeroMem (&OptionMenuInfo->Info, sizeof (MENU_OPTION_ITEM_INFO));
 
-  OptionMenuInfo->Info.MsgInfo =
-      mFastbootOptionTitle;
-
-  for (i = 0;
-       i < ARRAY_SIZE (mFastbootOptionTitle);
-       i++)
+  OptionMenuInfo->Info.MsgInfo = mFastbootOptionTitle;
+  for (i = 0; i < ARRAY_SIZE (mFastbootOptionTitle); i++)
     OptionMenuInfo->Info.OptionItems[i] = i;
+  OptionMenuInfo->Info.MenuType = DISPLAY_MENU_FASTBOOT;
+  OptionMenuInfo->Info.OptionNum = ARRAY_SIZE (mFastbootOptionTitle);
 
-  OptionMenuInfo->Info.MenuType =
-      DISPLAY_MENU_FASTBOOT;
+  FillRect (0, 0, Width, Height, BGR_BLACK);
 
-  OptionMenuInfo->Info.OptionNum =
-      ARRAY_SIZE (mFastbootOptionTitle);
+  DrawFastbootVolumeArrow (0,
+                           Height * 245 / 1000 -
+                               FASTBOOT_VOLUME_ARROW_SIZE / 2,
+                           TRUE);
+  DrawFastbootVolumeArrow (0,
+                           Height * 315 / 1000 -
+                               FASTBOOT_VOLUME_ARROW_SIZE / 2,
+                           FALSE);
+  DrawFastbootPowerTab (Width - FASTBOOT_POWER_TAB_WIDTH,
+                        GetPowerKeyY () - FASTBOOT_POWER_TAB_HEIGHT / 2,
+                        TRUE);
 
-  FillRect (
-      0,
-      0,
-      Width,
-      Height,
-      BGR_BLACK);
+  Baseline = FASTBOOT_HINT_BASELINE;
+  DrawFastbootText ("Press Volume keys to", FASTBOOT_TEXT_SMALL,
+                    FASTBOOT_HINT_X, Baseline, FASTBOOT_COLOR_GRAY);
+  Baseline += GetFastbootLineHeight (FASTBOOT_TEXT_SMALL);
+  DrawFastbootText ("select different menu", FASTBOOT_TEXT_SMALL,
+                    FASTBOOT_HINT_X, Baseline, FASTBOOT_COLOR_GRAY);
 
-  /*
-   * Physical key indicators.
-   *
-   * Left:
-   *   Volume Up
-   *   Volume Down
-   *
-   * Right:
-   *   Power, vertically centered between Volume Up/Down.
-   */
-  /*
-   * Physical button centers are calibrated independently.
-   * Use per-mille values for finer positioning than whole percentages.
-   */
-  VolumeUpY = Height * 245 / 1000;
-  VolumeDownY = Height * 315 / 1000;
-  PowerY = Height * 230 / 1000;
+  Status = DrawFastbootWarningIcon (FASTBOOT_WARNING_X, FASTBOOT_WARNING_Y);
+  if (EFI_ERROR (Status))
+    return Status;
 
-  /*
-   * Keep the icons close to the panel edges.
-   * Coordinates below refer to the top-left corner of each
-   * 80x80 bitmap; subtract 40 from Y to center the bitmap
-   * on the physical button center.
-   */
-  LeftArrowX = Width * 1 / 100;
-  RightArrowX =
-      Width - FASTBOOT_KEY_ICON_WIDTH - (Width * 1 / 100);
+  Baseline = FASTBOOT_INFO_BASELINE;
+  Status = DrawFastbootText ("Fastboot Mode", FASTBOOT_TEXT_LARGE,
+                             FASTBOOT_INFO_X, Baseline, FASTBOOT_COLOR_RED);
+  if (EFI_ERROR (Status))
+    return Status;
+  Baseline += GetFastbootLineHeight (FASTBOOT_TEXT_LARGE) + FASTBOOT_TITLE_GAP;
 
-  DrawFastbootIcon (
-      gFastbootArrowLeft,
-      FASTBOOT_KEY_ICON_WIDTH,
-      FASTBOOT_KEY_ICON_HEIGHT,
-      LeftArrowX,
-      VolumeUpY - (FASTBOOT_KEY_ICON_HEIGHT / 2));
-
-  DrawFastbootIcon (
-      gFastbootArrowLeft,
-      FASTBOOT_KEY_ICON_WIDTH,
-      FASTBOOT_KEY_ICON_HEIGHT,
-      LeftArrowX,
-      VolumeDownY - (FASTBOOT_KEY_ICON_HEIGHT / 2));
-
-  DrawFastbootIcon (
-      gFastbootArrowRight,
-      FASTBOOT_KEY_ICON_WIDTH,
-      FASTBOOT_KEY_ICON_HEIGHT,
-      RightArrowX,
-      PowerY - (FASTBOOT_KEY_ICON_HEIGHT / 2));
-
-  /*
-   * Physical key labels.
-   *
-   * Volume labels sit to the right of the left-side arrows.
-   * The selected action sits to the left of the right-side power arrow.
-   */
-  DrawFastbootTextAt (
-      "Volume Up",
-      LeftArrowX + FASTBOOT_KEY_ICON_WIDTH + 12,
-      VolumeUpY - 24,
-      COMMON_FACTOR,
-      BGR_WHITE,
-      NULL);
-
-  DrawFastbootTextAt (
-      "Volume Down",
-      LeftArrowX + FASTBOOT_KEY_ICON_WIDTH + 12,
-      VolumeDownY - 24,
-      COMMON_FACTOR,
-      BGR_WHITE,
-      NULL);
-
-  AsciiSPrint (
-      Product,
-      sizeof (Product),
-      "%a",
-      PRODUCT_NAME);
-
-  BoardSerialNum (
-      Serial,
-      sizeof (Serial));
+  BoardSerialNum (Serial, sizeof (Serial));
+  GetDramInfo (Dram, sizeof (Dram));
 
   CurrentSlot = GetCurrentSlotSuffix ();
+  UnicodeStrToAsciiStr (CurrentSlot.Suffix, SlotSuffix);
 
-  UnicodeStrToAsciiStr (
-      CurrentSlot.Suffix,
-      SlotSuffixAscii);
+  DrawInfoLine ("Product revision: ", PRODUCT_NAME, FASTBOOT_COLOR_WHITE,
+                &Baseline);
+  DrawInfoLine ("Bootloader version: ", BOOTLOADER_VERSION,
+                FASTBOOT_COLOR_WHITE, &Baseline);
+  DrawInfoLine ("Serial number: ", Serial, FASTBOOT_COLOR_WHITE, &Baseline);
+  DrawInfoLine ("Secure boot: ", IsSecureBootEnabled () ? "yes" : "no",
+                FASTBOOT_COLOR_WHITE, &Baseline);
+  DrawInfoLine ("DRAM: ", Dram, FASTBOOT_COLOR_WHITE, &Baseline);
+  DrawStorageLine (&Baseline);
+  DrawInfoLine ("Boot slot: ",
+                SlotSuffix[0] == '_' ? &SlotSuffix[1] : SlotSuffix,
+                FASTBOOT_COLOR_WHITE, &Baseline);
+  DrawInfoLine ("Device state: ", IsUnlocked () ? "unlocked" : "locked",
+                IsUnlocked () ? FASTBOOT_COLOR_RED : FASTBOOT_COLOR_GREEN,
+                &Baseline);
+  DrawInfoLine ("Enter reason: ", mEnterReason, FASTBOOT_COLOR_WHITE,
+                &Baseline);
 
-  if (SlotSuffixAscii[0] == '_' &&
-      SlotSuffixAscii[1] != '\0') {
-    SlotSuffixAscii[0] = SlotSuffixAscii[1];
-    SlotSuffixAscii[1] = '\0';
-  }
-
-  /*
-   * Bottom aligned compact layout.
-   */
-  LabelX = Width * 6 / 100;
-  ColonX = Width * 30 / 100;
-  ValueX = Width * 34 / 100;
-
-  Y = Height * 70 / 100;
-  Step = 60;
-
-  Status = DrawFastbootIcon (
-      gFastbootWarningIcon,
-      FASTBOOT_WARNING_ICON_WIDTH,
-      FASTBOOT_WARNING_ICON_HEIGHT,
-      LabelX,
-      Y - 132);
-
-  if (EFI_ERROR (Status))
-    return Status;
-
-  Status = DrawFastbootTextAt (
-      "Fastboot Mode",
-      LabelX,
-      Y,
-      BIG_FACTOR,
-      BGR_RED,
+  return UpdateFastbootOptionItem (
+      OptionMenuInfo->Info.OptionItems[OptionMenuInfo->Info.OptionIndex],
       NULL);
-
-  if (EFI_ERROR (Status))
-    return Status;
-
-  Y += 66;
-
-  /*
-   * Product
-   */
-  DrawFastbootTextAt (
-      "Product",
-      LabelX,
-      Y,
-      COMMON_FACTOR,
-      BGR_WHITE,
-      NULL);
-
-  DrawFastbootTextAt (
-      ":",
-      ColonX,
-      Y,
-      COMMON_FACTOR,
-      BGR_WHITE,
-      NULL);
-
-  DrawFastbootTextAt (
-      Product,
-      ValueX,
-      Y,
-      COMMON_FACTOR,
-      BGR_WHITE,
-      NULL);
-
-  Y += Step;
-
-  /*
-   * Bootloader version
-   */
-  DrawFastbootTextAt (
-      "Bootloader",
-      LabelX,
-      Y,
-      COMMON_FACTOR,
-      BGR_WHITE,
-      NULL);
-
-  DrawFastbootTextAt (
-      ":",
-      ColonX,
-      Y,
-      COMMON_FACTOR,
-      BGR_WHITE,
-      NULL);
-
-  DrawFastbootTextAt (
-      BOOTLOADER_VERSION,
-      ValueX,
-      Y,
-      COMMON_FACTOR,
-      BGR_WHITE,
-      NULL);
-
-  Y += Step;
-
-  /*
-   * Serial
-   */
-  DrawFastbootTextAt (
-      "Serial",
-      LabelX,
-      Y,
-      COMMON_FACTOR,
-      BGR_WHITE,
-      NULL);
-
-  DrawFastbootTextAt (
-      ":",
-      ColonX,
-      Y,
-      COMMON_FACTOR,
-      BGR_WHITE,
-      NULL);
-
-  DrawFastbootTextAt (
-      Serial,
-      ValueX,
-      Y,
-      COMMON_FACTOR,
-      BGR_WHITE,
-      NULL);
-
-  Y += Step;
-
-  /*
-   * Secure Boot
-   */
-  DrawFastbootTextAt (
-      "Secure Boot",
-      LabelX,
-      Y,
-      COMMON_FACTOR,
-      BGR_WHITE,
-      NULL);
-
-  DrawFastbootTextAt (
-      ":",
-      ColonX,
-      Y,
-      COMMON_FACTOR,
-      BGR_WHITE,
-      NULL);
-
-  DrawFastbootTextAt (
-      IsSecureBootEnabled () ? "yes" : "no",
-      ValueX,
-      Y,
-      COMMON_FACTOR,
-      IsSecureBootEnabled () ?
-          BGR_GREEN : BGR_RED,
-      NULL);
-
-  Y += Step;
-
-  /*
-   * Device state
-   */
-  DrawFastbootTextAt (
-      "Device state",
-      LabelX,
-      Y,
-      COMMON_FACTOR,
-      BGR_WHITE,
-      NULL);
-
-  DrawFastbootTextAt (
-      ":",
-      ColonX,
-      Y,
-      COMMON_FACTOR,
-      BGR_WHITE,
-      NULL);
-
-  DrawFastbootTextAt (
-      IsUnlocked () ? "unlocked" : "locked",
-      ValueX,
-      Y,
-      COMMON_FACTOR,
-      IsUnlocked () ?
-          BGR_GREEN : BGR_RED,
-      NULL);
-
-  Y += Step;
-
-  /*
-   * Active slot
-   */
-  DrawFastbootTextAt (
-      "Active slot",
-      LabelX,
-      Y,
-      COMMON_FACTOR,
-      BGR_WHITE,
-      NULL);
-
-  DrawFastbootTextAt (
-      ":",
-      ColonX,
-      Y,
-      COMMON_FACTOR,
-      BGR_WHITE,
-      NULL);
-
-  DrawFastbootTextAt (
-      SlotSuffixAscii,
-      ValueX,
-      Y,
-      COMMON_FACTOR,
-      BGR_GREEN,
-      NULL);
-
-  Y += 76;
-  InstructionY = Y;
-
-  DrawFastbootTextAt (
-      "Press volume keys to select different menu",
-      LabelX,
-      InstructionY,
-      COMMON_FACTOR,
-      BGR_RED,
-      NULL);
-
-  OptionItem =
-      OptionMenuInfo->Info.OptionItems[
-          OptionMenuInfo->Info.OptionIndex];
-
-  Status = UpdateFastbootOptionItem (
-      OptionItem,
-      NULL);
-
-  if (EFI_ERROR (Status))
-    return Status;
-
-  return EFI_SUCCESS;
 }
 
 /* Draw the fastboot menu and start to detect the key's status */

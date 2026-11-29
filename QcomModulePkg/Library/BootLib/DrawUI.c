@@ -143,222 +143,69 @@ GetScreenHeight (VOID)
 
 
 
-EFI_STATUS
-DrawFastbootIcon (
-    CONST EFI_GRAPHICS_OUTPUT_BLT_PIXEL *Pixels,
-    UINT32 IconWidth,
-    UINT32 IconHeight,
-    UINT32 X,
-    UINT32 Y)
+STATIC CONST FASTBOOT_FONT *
+GetFastbootFont (UINT32 Size)
 {
-  if (Pixels == NULL ||
-      IconWidth == 0 ||
-      IconHeight == 0)
-    return EFI_INVALID_PARAMETER;
+  return Size == FASTBOOT_TEXT_SMALL ? &gFastbootFontSmall : &gFastbootFontLarge;
+}
+
+STATIC CONST FASTBOOT_GLYPH *
+GetFastbootGlyph (CONST FASTBOOT_FONT *Font, UINT8 Ch)
+{
+  if (Ch < FASTBOOT_FONT_FIRST || Ch > FASTBOOT_FONT_LAST)
+    Ch = '?';
+
+  return &Font->Glyphs[Ch - FASTBOOT_FONT_FIRST];
+}
+
+STATIC EFI_GRAPHICS_OUTPUT_BLT_PIXEL
+RgbToBltPixel (UINT32 Rgb)
+{
+  EFI_GRAPHICS_OUTPUT_BLT_PIXEL Pixel;
+
+  Pixel.Blue = (UINT8)(Rgb & 0xFF);
+  Pixel.Green = (UINT8)((Rgb >> 8) & 0xFF);
+  Pixel.Red = (UINT8)((Rgb >> 16) & 0xFF);
+  Pixel.Reserved = 0;
+
+  return Pixel;
+}
+
+STATIC VOID
+BlendPixel (EFI_GRAPHICS_OUTPUT_BLT_PIXEL *Dst,
+            EFI_GRAPHICS_OUTPUT_BLT_PIXEL Src,
+            UINT32 Alpha)
+{
+  Dst->Blue = (UINT8)((Src.Blue * Alpha + Dst->Blue * (255 - Alpha)) / 255);
+  Dst->Green = (UINT8)((Src.Green * Alpha + Dst->Green * (255 - Alpha)) / 255);
+  Dst->Red = (UINT8)((Src.Red * Alpha + Dst->Red * (255 - Alpha)) / 255);
+}
+
+STATIC EFI_STATUS
+BltToScreen (EFI_GRAPHICS_OUTPUT_BLT_PIXEL *Buffer,
+             UINT32 X,
+             UINT32 Y,
+             UINT32 Width,
+             UINT32 Height)
+{
+  UINT32 ScreenWidth = GetResolutionWidth ();
+  UINT32 ScreenHeight = GetResolutionHeight ();
+  UINT32 DrawWidth = Width;
+  UINT32 DrawHeight = Height;
 
   if (GraphicsOutputProtocol == NULL)
     return EFI_NOT_READY;
 
-  return GraphicsOutputProtocol->Blt (
-      GraphicsOutputProtocol,
-      (EFI_GRAPHICS_OUTPUT_BLT_PIXEL *)Pixels,
-      EfiBltBufferToVideo,
-      0,
-      0,
-      X,
-      Y,
-      IconWidth,
-      IconHeight,
-      IconWidth * sizeof (EFI_GRAPHICS_OUTPUT_BLT_PIXEL));
-}
-
-
-UINT32
-GetFastbootBitmapTextWidth (CONST CHAR8 *Text,
-                            BOOLEAN Bold)
-{
-  UINT32 TextWidth = 0;
-  UINT32 i;
-  UINT8 Ch;
-
-  if (Text == NULL)
-    return 0;
-
-  for (i = 0; Text[i] != '\0'; i++) {
-    Ch = (UINT8)Text[i];
-
-    if (Ch < FASTBOOT_FONT_FIRST ||
-        Ch > FASTBOOT_FONT_LAST)
-      Ch = '?';
-
-    if (Bold) {
-      TextWidth +=
-          gFastbootBoldFont[
-              Ch - FASTBOOT_FONT_FIRST].Advance;
-    } else {
-      TextWidth +=
-          gFastbootRegularFont[
-              Ch - FASTBOOT_FONT_FIRST].Advance;
-    }
-  }
-
-  return TextWidth;
-}
-
-
-EFI_STATUS
-DrawFastbootBitmapText (CONST CHAR8 *Text,
-                        UINT32 X,
-                        UINT32 Y,
-                        BOOLEAN Bold,
-                        UINT32 FgColor,
-                        UINT32 *TextHeight)
-{
-  EFI_STATUS Status;
-  EFI_GRAPHICS_OUTPUT_BLT_PIXEL *Buffer = NULL;
-  EFI_GRAPHICS_OUTPUT_BLT_PIXEL Pixel;
-  UINT32 ScreenWidth;
-  UINT32 ScreenHeight;
-  UINT32 FontHeight;
-  UINT32 TextWidth = 0;
-  UINT32 DrawWidth;
-  UINT32 CursorX = 0;
-  UINT32 i;
-  UINT32 Row;
-  UINT32 Col;
-  UINT8 Ch;
-
-  if (Text == NULL)
-    return EFI_INVALID_PARAMETER;
-
-  if (FgColor >= ARRAY_SIZE (mColors))
-    return EFI_INVALID_PARAMETER;
-
-  ScreenWidth = GetResolutionWidth ();
-  ScreenHeight = GetResolutionHeight ();
-
-  if (!ScreenWidth || !ScreenHeight)
-    return EFI_UNSUPPORTED;
-
   if (X >= ScreenWidth || Y >= ScreenHeight)
     return EFI_INVALID_PARAMETER;
-
-  FontHeight = Bold ?
-      FASTBOOT_BOLD_HEIGHT :
-      FASTBOOT_REGULAR_HEIGHT;
-
-  for (i = 0; Text[i] != '\0'; i++) {
-    Ch = (UINT8)Text[i];
-
-    if (Ch < FASTBOOT_FONT_FIRST ||
-        Ch > FASTBOOT_FONT_LAST)
-      Ch = '?';
-
-    if (Bold) {
-      TextWidth +=
-          gFastbootBoldFont[
-              Ch - FASTBOOT_FONT_FIRST].Advance;
-    } else {
-      TextWidth +=
-          gFastbootRegularFont[
-              Ch - FASTBOOT_FONT_FIRST].Advance;
-    }
-  }
-
-  if (TextWidth == 0)
-    return EFI_SUCCESS;
-
-  DrawWidth = TextWidth;
 
   if (DrawWidth > ScreenWidth - X)
     DrawWidth = ScreenWidth - X;
 
-  if (FontHeight > ScreenHeight - Y)
-    FontHeight = ScreenHeight - Y;
+  if (DrawHeight > ScreenHeight - Y)
+    DrawHeight = ScreenHeight - Y;
 
-  Buffer = AllocateZeroPool (
-      (UINTN)TextWidth *
-      FontHeight *
-      sizeof (EFI_GRAPHICS_OUTPUT_BLT_PIXEL));
-
-  if (Buffer == NULL)
-    return EFI_OUT_OF_RESOURCES;
-
-  Pixel = mColors[FgColor];
-
-  for (i = 0; Text[i] != '\0'; i++) {
-    UINT32 Advance;
-    UINT32 GlyphWidth;
-
-    Ch = (UINT8)Text[i];
-
-    if (Ch < FASTBOOT_FONT_FIRST ||
-        Ch > FASTBOOT_FONT_LAST)
-      Ch = '?';
-
-    if (Bold) {
-      CONST FASTBOOT_BOLD_GLYPH *Glyph =
-          &gFastbootBoldFont[
-              Ch - FASTBOOT_FONT_FIRST];
-
-      Advance = Glyph->Advance;
-      GlyphWidth = Glyph->Width;
-
-      for (Row = 0;
-           Row < FontHeight &&
-           Row < FASTBOOT_BOLD_HEIGHT;
-           Row++) {
-
-        UINT64 Bits = Glyph->Rows[Row];
-
-        for (Col = 0;
-             Col < GlyphWidth;
-             Col++) {
-
-          if ((Bits & (1ULL << Col)) &&
-              ((CursorX + Col) < TextWidth)) {
-
-            Buffer[
-                Row * TextWidth +
-                CursorX + Col] = Pixel;
-          }
-        }
-      }
-
-    } else {
-      CONST FASTBOOT_REGULAR_GLYPH *Glyph =
-          &gFastbootRegularFont[
-              Ch - FASTBOOT_FONT_FIRST];
-
-      Advance = Glyph->Advance;
-      GlyphWidth = Glyph->Width;
-
-      for (Row = 0;
-           Row < FontHeight &&
-           Row < FASTBOOT_REGULAR_HEIGHT;
-           Row++) {
-
-        UINT64 Bits = Glyph->Rows[Row];
-
-        for (Col = 0;
-             Col < GlyphWidth;
-             Col++) {
-
-          if ((Bits & (1ULL << Col)) &&
-              ((CursorX + Col) < TextWidth)) {
-
-            Buffer[
-                Row * TextWidth +
-                CursorX + Col] = Pixel;
-          }
-        }
-      }
-    }
-
-    CursorX += Advance;
-  }
-
-  Status = GraphicsOutputProtocol->Blt (
+  return GraphicsOutputProtocol->Blt (
       GraphicsOutputProtocol,
       Buffer,
       EfiBltBufferToVideo,
@@ -367,17 +214,311 @@ DrawFastbootBitmapText (CONST CHAR8 *Text,
       X,
       Y,
       DrawWidth,
-      FontHeight,
-      TextWidth *
-          sizeof (EFI_GRAPHICS_OUTPUT_BLT_PIXEL));
+      DrawHeight,
+      Width * sizeof (EFI_GRAPHICS_OUTPUT_BLT_PIXEL));
+}
 
+UINT32
+GetFastbootTextWidth (CONST CHAR8 *Text, UINT32 Size)
+{
+  CONST FASTBOOT_FONT *Font = GetFastbootFont (Size);
+  UINT32 Width = 0;
+  UINTN i;
+
+  if (Text == NULL)
+    return 0;
+
+  for (i = 0; Text[i] != '\0'; i++)
+    Width += GetFastbootGlyph (Font, (UINT8)Text[i])->Advance;
+
+  return Width;
+}
+
+UINT32
+GetFastbootTextHeight (UINT32 Size)
+{
+  return GetFastbootFont (Size)->Height;
+}
+
+UINT32
+GetFastbootTextAscent (UINT32 Size)
+{
+  return GetFastbootFont (Size)->Ascent;
+}
+
+UINT32
+GetFastbootLineHeight (UINT32 Size)
+{
+  return GetFastbootFont (Size)->LineHeight;
+}
+
+EFI_STATUS
+DrawFastbootText (CONST CHAR8 *Text,
+                  UINT32 Size,
+                  UINT32 X,
+                  UINT32 Baseline,
+                  UINT32 Rgb)
+{
+  CONST FASTBOOT_FONT *Font = GetFastbootFont (Size);
+  CONST FASTBOOT_GLYPH *Glyph;
+  EFI_GRAPHICS_OUTPUT_BLT_PIXEL *Buffer;
+  EFI_GRAPHICS_OUTPUT_BLT_PIXEL Color;
+  EFI_STATUS Status;
+  UINT32 Width;
+  UINT32 CursorX = 0;
+  UINT32 Row;
+  UINT32 Col;
+  INT32 PixelX;
+  UINTN i;
+
+  if (Text == NULL || Baseline < Font->Ascent)
+    return EFI_INVALID_PARAMETER;
+
+  Width = GetFastbootTextWidth (Text, Size);
+  if (Width == 0)
+    return EFI_SUCCESS;
+
+  Buffer = AllocateZeroPool (
+      (UINTN)Width * Font->Height * sizeof (EFI_GRAPHICS_OUTPUT_BLT_PIXEL));
+  if (Buffer == NULL)
+    return EFI_OUT_OF_RESOURCES;
+
+  Color = RgbToBltPixel (Rgb);
+
+  for (i = 0; Text[i] != '\0'; i++) {
+    Glyph = GetFastbootGlyph (Font, (UINT8)Text[i]);
+
+    for (Row = 0; Row < Glyph->Rows; Row++) {
+      for (Col = 0; Col < Glyph->Width; Col++) {
+        UINT32 Index = Glyph->Offset + Row * Glyph->Width + Col;
+        UINT32 Alpha = ((Font->Alpha[Index >> 1] >> ((Index & 1) * 4)) & 0xF) * 17;
+
+        PixelX = (INT32)CursorX + Glyph->BearingX + (INT32)Col;
+        if (Alpha == 0 || PixelX < 0 || PixelX >= (INT32)Width)
+          continue;
+
+        BlendPixel (
+            &Buffer[(Glyph->Top + Row) * Width + PixelX], Color, Alpha);
+      }
+    }
+
+    CursorX += Glyph->Advance;
+  }
+
+  Status = BltToScreen (Buffer, X, Baseline - Font->Ascent, Width,
+                        Font->Height);
   FreePool (Buffer);
-
-  if (TextHeight != NULL)
-    *TextHeight = FontHeight;
 
   return Status;
 }
+
+/* Shape coordinates are in quarter pixels and sampled on a 4x4 grid. */
+#define SUBPIXEL_SHIFT 2
+#define SUBPIXEL_COUNT (1 << SUBPIXEL_SHIFT)
+
+STATIC BOOLEAN
+IsNearSegment (INT64 Px, INT64 Py,
+               INT64 Ax, INT64 Ay,
+               INT64 Bx, INT64 By,
+               INT64 HalfWidth)
+{
+  INT64 Dx = Bx - Ax;
+  INT64 Dy = By - Ay;
+  INT64 LenSq = Dx * Dx + Dy * Dy;
+  INT64 T = (Px - Ax) * Dx + (Py - Ay) * Dy;
+  INT64 Cx;
+  INT64 Cy;
+
+  if (T <= 0) {
+    Cx = Ax;
+    Cy = Ay;
+  } else if (T >= LenSq) {
+    Cx = Bx;
+    Cy = By;
+  } else {
+    Cx = Ax + (Dx * T) / LenSq;
+    Cy = Ay + (Dy * T) / LenSq;
+  }
+
+  return (Px - Cx) * (Px - Cx) + (Py - Cy) * (Py - Cy) <=
+         HalfWidth * HalfWidth;
+}
+
+STATIC VOID
+PaintChevron (EFI_GRAPHICS_OUTPUT_BLT_PIXEL *Buffer,
+              UINT32 Width,
+              UINT32 Height,
+              CONST INT32 *Points,
+              INT32 HalfWidth,
+              EFI_GRAPHICS_OUTPUT_BLT_PIXEL Color)
+{
+  UINT32 X;
+  UINT32 Y;
+  UINT32 Sx;
+  UINT32 Sy;
+  UINT32 Hits;
+
+  for (Y = 0; Y < Height; Y++) {
+    for (X = 0; X < Width; X++) {
+      Hits = 0;
+
+      for (Sy = 0; Sy < SUBPIXEL_COUNT; Sy++) {
+        for (Sx = 0; Sx < SUBPIXEL_COUNT; Sx++) {
+          INT64 Px = ((INT64)X << SUBPIXEL_SHIFT) + Sx;
+          INT64 Py = ((INT64)Y << SUBPIXEL_SHIFT) + Sy;
+
+          if (IsNearSegment (Px, Py, Points[0], Points[1], Points[2],
+                             Points[3], HalfWidth) ||
+              IsNearSegment (Px, Py, Points[2], Points[3], Points[4],
+                             Points[5], HalfWidth))
+            Hits++;
+        }
+      }
+
+      if (Hits != 0)
+        BlendPixel (&Buffer[Y * Width + X], Color,
+                    Hits * 255 / (SUBPIXEL_COUNT * SUBPIXEL_COUNT));
+    }
+  }
+}
+
+STATIC INT64
+EdgeFunction (INT64 Ax, INT64 Ay, INT64 Bx, INT64 By, INT64 Px, INT64 Py)
+{
+  return (Bx - Ax) * (Py - Ay) - (By - Ay) * (Px - Ax);
+}
+
+EFI_STATUS
+DrawFastbootWarningIcon (UINT32 X, UINT32 Y)
+{
+  STATIC CONST INT32 Triangle[] = {238, 39, 460, 417, 18, 417};
+  STATIC CONST INT32 Holes[][4] = {{222, 198, 258, 276}, {222, 318, 258, 360}};
+  EFI_GRAPHICS_OUTPUT_BLT_PIXEL *Buffer;
+  EFI_GRAPHICS_OUTPUT_BLT_PIXEL Red = RgbToBltPixel (0xE53935);
+  UINT32 Size = FASTBOOT_WARNING_ICON_SIZE;
+  UINT32 Px;
+  UINT32 Py;
+  UINT32 Sx;
+  UINT32 Sy;
+  UINT32 Hits;
+  UINTN i;
+  EFI_STATUS Status;
+
+  Buffer = AllocateZeroPool (
+      (UINTN)Size * Size * sizeof (EFI_GRAPHICS_OUTPUT_BLT_PIXEL));
+  if (Buffer == NULL)
+    return EFI_OUT_OF_RESOURCES;
+
+  for (Py = 0; Py < Size; Py++) {
+    for (Px = 0; Px < Size; Px++) {
+      Hits = 0;
+
+      for (Sy = 0; Sy < SUBPIXEL_COUNT; Sy++) {
+        for (Sx = 0; Sx < SUBPIXEL_COUNT; Sx++) {
+          INT64 Qx = ((INT64)Px << SUBPIXEL_SHIFT) + Sx;
+          INT64 Qy = ((INT64)Py << SUBPIXEL_SHIFT) + Sy;
+          BOOLEAN Inside;
+
+          Inside =
+              EdgeFunction (Triangle[0], Triangle[1], Triangle[2], Triangle[3],
+                            Qx, Qy) >= 0 &&
+              EdgeFunction (Triangle[2], Triangle[3], Triangle[4], Triangle[5],
+                            Qx, Qy) >= 0 &&
+              EdgeFunction (Triangle[4], Triangle[5], Triangle[0], Triangle[1],
+                            Qx, Qy) >= 0;
+
+          for (i = 0; Inside && i < ARRAY_SIZE (Holes); i++) {
+            if (Qx >= Holes[i][0] && Qx < Holes[i][2] &&
+                Qy >= Holes[i][1] && Qy < Holes[i][3])
+              Inside = FALSE;
+          }
+
+          if (Inside)
+            Hits++;
+        }
+      }
+
+      if (Hits != 0)
+        BlendPixel (&Buffer[Py * Size + Px], Red,
+                    Hits * 255 / (SUBPIXEL_COUNT * SUBPIXEL_COUNT));
+    }
+  }
+
+  Status = BltToScreen (Buffer, X, Y, Size, Size);
+  FreePool (Buffer);
+
+  return Status;
+}
+
+EFI_STATUS
+DrawFastbootPowerTab (UINT32 X, UINT32 Y, BOOLEAN FacingRight)
+{
+  STATIC CONST INT32 Chevron[] = {118, 300, 171, 360, 118, 420};
+  EFI_GRAPHICS_OUTPUT_BLT_PIXEL *Buffer;
+  EFI_GRAPHICS_OUTPUT_BLT_PIXEL White = RgbToBltPixel (0xFFFFFF);
+  INT32 Points[6];
+  UINT32 Width = FASTBOOT_POWER_TAB_WIDTH;
+  UINT32 Height = FASTBOOT_POWER_TAB_HEIGHT;
+  UINT32 Radius = FASTBOOT_POWER_TAB_RADIUS;
+  UINT32 Row;
+  UINT32 Col;
+  UINT32 Inset;
+  EFI_STATUS Status;
+  UINTN i;
+
+  Buffer = AllocateZeroPool (
+      (UINTN)Width * Height * sizeof (EFI_GRAPHICS_OUTPUT_BLT_PIXEL));
+  if (Buffer == NULL)
+    return EFI_OUT_OF_RESOURCES;
+
+  for (Row = 0; Row < Height; Row++) {
+    Inset = 0;
+    if (Row < Radius)
+      Inset = Radius - Row;
+    else if (Row >= Height - Radius)
+      Inset = Row - (Height - Radius) + 1;
+
+    for (Col = Inset; Col < Width; Col++)
+      Buffer[Row * Width + (FacingRight ? Col : Width - 1 - Col)] = White;
+  }
+
+  for (i = 0; i < ARRAY_SIZE (Points); i++) {
+    Points[i] = Chevron[i];
+    if (!FacingRight && (i % 2) == 0)
+      Points[i] = (INT32)(Width << SUBPIXEL_SHIFT) - Chevron[i];
+  }
+
+  PaintChevron (Buffer, Width, Height, Points, 11, RgbToBltPixel (0x1F1F1F));
+
+  Status = BltToScreen (Buffer, X, Y, Width, Height);
+  FreePool (Buffer);
+
+  return Status;
+}
+
+EFI_STATUS
+DrawFastbootVolumeArrow (UINT32 X, UINT32 Y, BOOLEAN Up)
+{
+  STATIC CONST INT32 ArrowUp[] = {81, 168, 142, 106, 204, 168};
+  STATIC CONST INT32 ArrowDown[] = {81, 120, 142, 182, 204, 120};
+  EFI_GRAPHICS_OUTPUT_BLT_PIXEL *Buffer;
+  UINT32 Size = FASTBOOT_VOLUME_ARROW_SIZE;
+  EFI_STATUS Status;
+
+  Buffer = AllocateZeroPool (
+      (UINTN)Size * Size * sizeof (EFI_GRAPHICS_OUTPUT_BLT_PIXEL));
+  if (Buffer == NULL)
+    return EFI_OUT_OF_RESOURCES;
+
+  PaintChevron (Buffer, Size, Size, Up ? ArrowUp : ArrowDown, 13,
+                RgbToBltPixel (0xA3A3A3));
+
+  Status = BltToScreen (Buffer, X, Y, Size, Size);
+  FreePool (Buffer);
+
+  return Status;
+}
+
 
 EFI_STATUS
 FillRect (UINT32 X,

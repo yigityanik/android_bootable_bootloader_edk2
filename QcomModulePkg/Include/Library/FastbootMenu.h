@@ -32,4 +32,6 @@
 VOID DisplayFastbootMenu (VOID);
 EFI_STATUS
 UpdateFastbootOptionItem (UINT32 OptionItem, UINT32 *pLocation);
+VOID
+SetFastbootEnterReason (CONST CHAR8 *Reason);
 #endif

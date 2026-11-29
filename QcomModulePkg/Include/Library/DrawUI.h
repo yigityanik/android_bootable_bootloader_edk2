@@ -181,25 +181,44 @@ UINT32 GetScreenWidth (VOID);
 UINT32 GetScreenHeight (VOID);
 
 
-EFI_STATUS
-DrawFastbootIcon (
-    CONST EFI_GRAPHICS_OUTPUT_BLT_PIXEL *Pixels,
-    UINT32 IconWidth,
-    UINT32 IconHeight,
-    UINT32 X,
-    UINT32 Y);
+#define FASTBOOT_POWER_TAB_WIDTH   72
+#define FASTBOOT_POWER_TAB_HEIGHT  180
+#define FASTBOOT_POWER_TAB_RADIUS  8
+#define FASTBOOT_VOLUME_ARROW_SIZE 72
+#define FASTBOOT_WARNING_ICON_SIZE 120
+
+typedef enum {
+  FASTBOOT_TEXT_SMALL,
+  FASTBOOT_TEXT_LARGE,
+} FASTBOOT_TEXT_SIZE;
 
 UINT32
-GetFastbootBitmapTextWidth (CONST CHAR8 *Text,
-                            BOOLEAN Bold);
+GetFastbootTextWidth (CONST CHAR8 *Text, UINT32 Size);
+
+UINT32
+GetFastbootTextHeight (UINT32 Size);
+
+UINT32
+GetFastbootTextAscent (UINT32 Size);
+
+UINT32
+GetFastbootLineHeight (UINT32 Size);
 
 EFI_STATUS
-DrawFastbootBitmapText (CONST CHAR8 *Text,
-                        UINT32 X,
-                        UINT32 Y,
-                        BOOLEAN Bold,
-                        UINT32 FgColor,
-                        UINT32 *TextHeight);
+DrawFastbootText (CONST CHAR8 *Text,
+                  UINT32 Size,
+                  UINT32 X,
+                  UINT32 Baseline,
+                  UINT32 Rgb);
+
+EFI_STATUS
+DrawFastbootWarningIcon (UINT32 X, UINT32 Y);
+
+EFI_STATUS
+DrawFastbootPowerTab (UINT32 X, UINT32 Y, BOOLEAN FacingRight);
+
+EFI_STATUS
+DrawFastbootVolumeArrow (UINT32 X, UINT32 Y, BOOLEAN Up);
 
 EFI_STATUS
 FillRect (UINT32 X,

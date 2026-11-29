@@ -38,6 +38,7 @@
 #include <FastbootLib/FastbootMain.h>
 #include <Library/DeviceInfo.h>
 #include <Library/DrawUI.h>
+#include <Library/FastbootMenu.h>
 #include <Library/MemoryAllocationLib.h>
 #include <Library/PartitionTableUpdate.h>
 #include <Library/ShutdownServices.h>
@@ -186,8 +187,10 @@ LinuxLoaderEntry (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
   Status = GetKeyPress (&KeyPressed);
   if (Status == EFI_SUCCESS) {
     if (KeyPressed == SCAN_DOWN ||
-        KeyPressed == SCAN_DELETE)
+        KeyPressed == SCAN_DELETE) {
       BootIntoFastboot = TRUE;
+      SetFastbootEnterReason ("volume down key pressed");
+    }
 
     if (KeyPressed == SCAN_UP) {
       BOOLEAN ChargerBoot = FALSE;
@@ -220,6 +223,7 @@ LinuxLoaderEntry (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
   switch (BootReason) {
   case FASTBOOT_MODE:
     BootIntoFastboot = TRUE;
+    SetFastbootEnterReason ("reboot bootloader");
     break;
   case RECOVERY_MODE:
     BootIntoRecovery = TRUE;
@@ -288,6 +292,7 @@ LinuxLoaderEntry (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
     Status = LoadImageAndAuth (&Info);
     if (Status != EFI_SUCCESS) {
       DEBUG ((EFI_D_ERROR, "LoadImageAndAuth failed: %r\n", Status));
+      SetFastbootEnterReason ("no valid boot image");
       goto fastboot;
     }
 
