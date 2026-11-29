@@ -48,20 +48,7 @@
 #define BOOTLOADER_VERSION "unknown"
 #endif
 
-#define FASTBOOT_COLOR_WHITE 0xFFFFFF
-#define FASTBOOT_COLOR_RED   0xFF0000
-#define FASTBOOT_COLOR_GREEN 0x00FF00
-#define FASTBOOT_COLOR_GRAY  0xA3A3A3
-
-#define FASTBOOT_INFO_X           72
-#define FASTBOOT_INFO_BASELINE    1300
-#define FASTBOOT_TITLE_GAP        20
-#define FASTBOOT_WARNING_X        72
-#define FASTBOOT_WARNING_Y        1120
-#define FASTBOOT_HINT_X           670
-#define FASTBOOT_HINT_BASELINE    870
-#define FASTBOOT_MENU_MARGIN      140
-#define FASTBOOT_MENU_CAP_OFFSET  13
+#define FASTBOOT_TITLE_GAP 20
 
 typedef struct {
   UINT16 Id;
@@ -135,12 +122,6 @@ SetFastbootEnterReason (CONST CHAR8 *Reason)
     mEnterReason = Reason;
 }
 
-STATIC UINT32
-GetPowerKeyY (VOID)
-{
-  return GetScreenHeight () * 230 / 1000;
-}
-
 /**
   Update the fastboot option item
   @param[in] OptionItem  The new fastboot option item
@@ -151,17 +132,12 @@ GetPowerKeyY (VOID)
 EFI_STATUS
 UpdateFastbootOptionItem (UINT32 OptionItem, UINT32 *pLocation)
 {
-  UINT32 RightX;
-  UINT32 Baseline;
   UINT32 MaxWidth = 0;
   UINT32 Width;
   UINT32 i;
 
   if (OptionItem >= ARRAY_SIZE (mFastbootOptionTitle))
     return EFI_INVALID_PARAMETER;
-
-  RightX = GetScreenWidth () - FASTBOOT_MENU_MARGIN;
-  Baseline = GetPowerKeyY () + FASTBOOT_MENU_CAP_OFFSET;
 
   for (i = 0; i < ARRAY_SIZE (mFastbootOptionTitle); i++) {
     Width = GetFastbootTextWidth (mFastbootOptionTitle[i].Msg,
@@ -170,19 +146,8 @@ UpdateFastbootOptionItem (UINT32 OptionItem, UINT32 *pLocation)
       MaxWidth = Width;
   }
 
-  FillRect (RightX - MaxWidth,
-            Baseline - GetFastbootTextAscent (FASTBOOT_TEXT_LARGE),
-            MaxWidth, GetFastbootTextHeight (FASTBOOT_TEXT_LARGE), BGR_BLACK);
-
-  Width = GetFastbootTextWidth (mFastbootOptionTitle[OptionItem].Msg,
-                                FASTBOOT_TEXT_LARGE);
-
-  if (pLocation != NULL)
-    *pLocation = Baseline;
-
-  return DrawFastbootText (mFastbootOptionTitle[OptionItem].Msg,
-                           FASTBOOT_TEXT_LARGE, RightX - Width, Baseline,
-                           FASTBOOT_COLOR_WHITE);
+  return DrawFastbootSelection (mFastbootOptionTitle[OptionItem].Msg,
+                                MaxWidth);
 }
 
 STATIC VOID
@@ -193,11 +158,11 @@ DrawInfoLine (CONST CHAR8 *Label,
 {
   UINT32 LabelWidth;
 
-  DrawFastbootText (Label, FASTBOOT_TEXT_LARGE, FASTBOOT_INFO_X, *Baseline,
+  DrawFastbootText (Label, FASTBOOT_TEXT_LARGE, FASTBOOT_TEXT_X, *Baseline,
                     FASTBOOT_COLOR_WHITE);
 
   LabelWidth = GetFastbootTextWidth (Label, FASTBOOT_TEXT_LARGE);
-  DrawFastbootText (Value, FASTBOOT_TEXT_LARGE, FASTBOOT_INFO_X + LabelWidth,
+  DrawFastbootText (Value, FASTBOOT_TEXT_LARGE, FASTBOOT_TEXT_X + LabelWidth,
                     *Baseline, ValueColor);
 
   *Baseline += GetFastbootLineHeight (FASTBOOT_TEXT_LARGE);
@@ -327,32 +292,17 @@ FastbootMenuShowScreen (OPTION_MENU_INFO *OptionMenuInfo)
 
   FillRect (0, 0, Width, Height, BGR_BLACK);
 
-  DrawFastbootVolumeArrow (0,
-                           Height * 245 / 1000 -
-                               FASTBOOT_VOLUME_ARROW_SIZE / 2,
-                           TRUE);
-  DrawFastbootVolumeArrow (0,
-                           Height * 315 / 1000 -
-                               FASTBOOT_VOLUME_ARROW_SIZE / 2,
-                           FALSE);
-  DrawFastbootPowerTab (Width - FASTBOOT_POWER_TAB_WIDTH,
-                        GetPowerKeyY () - FASTBOOT_POWER_TAB_HEIGHT / 2,
-                        TRUE);
+  DrawFastbootKeyGuides (TRUE);
+  DrawFastbootVolumeHint ();
 
-  Baseline = FASTBOOT_HINT_BASELINE;
-  DrawFastbootText ("Press Volume keys to", FASTBOOT_TEXT_SMALL,
-                    FASTBOOT_HINT_X, Baseline, FASTBOOT_COLOR_GRAY);
-  Baseline += GetFastbootLineHeight (FASTBOOT_TEXT_SMALL);
-  DrawFastbootText ("select different menu", FASTBOOT_TEXT_SMALL,
-                    FASTBOOT_HINT_X, Baseline, FASTBOOT_COLOR_GRAY);
-
-  Status = DrawFastbootWarningIcon (FASTBOOT_WARNING_X, FASTBOOT_WARNING_Y);
+  Status = DrawFastbootWarningIcon (FASTBOOT_WARNING_X, FASTBOOT_WARNING_Y,
+                                    FASTBOOT_COLOR_ALERT);
   if (EFI_ERROR (Status))
     return Status;
 
-  Baseline = FASTBOOT_INFO_BASELINE;
+  Baseline = FASTBOOT_TEXT_BASELINE;
   Status = DrawFastbootText ("Fastboot Mode", FASTBOOT_TEXT_LARGE,
-                             FASTBOOT_INFO_X, Baseline, FASTBOOT_COLOR_RED);
+                             FASTBOOT_TEXT_X, Baseline, FASTBOOT_COLOR_RED);
   if (EFI_ERROR (Status))
     return Status;
   Baseline += GetFastbootLineHeight (FASTBOOT_TEXT_LARGE) + FASTBOOT_TITLE_GAP;

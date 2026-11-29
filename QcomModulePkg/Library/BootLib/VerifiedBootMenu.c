@@ -42,167 +42,40 @@
 #include <Uefi.h>
 
 #if VERIFIED_BOOT || VERIFIED_BOOT_2
-#define FINGERPRINT_LINE_LEN 16
-#define FINGERPRINT_FORMATED_LINE_LEN FINGERPRINT_LINE_LEN + 5
 #define VERIFIED_BOOT_OPTION_NUM 5
+#define FINGERPRINT_ID_BYTES 4
 STATIC OPTION_MENU_INFO gMenuInfo;
 
 typedef struct {
-  MENU_MSG_INFO WarningTitle;
-  MENU_MSG_INFO WarningMsg;
-  MENU_MSG_INFO UrlMsg;
-  MENU_MSG_INFO NoticeMsg;
-  MENU_MSG_INFO Fingerprint;
-} WARNING_MENU_MSG_INFO;
+  UINT32 Color;
+  CONST CHAR8 *Message;
+  CONST CHAR8 *Prompt;
+} WARNING_SCREEN_INFO;
 
-STATIC WARNING_MENU_MSG_INFO mMenuMsgInfo[] = {
-        [DISPLAY_MENU_YELLOW] =
-            {{{"<!>"},
-              BIG_FACTOR,
-              BGR_YELLOW,
-              BGR_BLACK,
-              COMMON,
-              0,
-              NOACTION},
-             {{"\n\nYour device has loaded a different operating system\n\n"
-               "Visit this link on another device:\n"},
-              COMMON_FACTOR,
-              BGR_WHITE,
-              BGR_BLACK,
-              COMMON,
-              0,
-              NOACTION},
-             {{"g.co/ABH\n\n\n"},
-              COMMON_FACTOR,
-              BGR_YELLOW,
-              BGR_BLACK,
-              COMMON,
-              0,
-              NOACTION},
-             {{"PRESS POWER KEY TO PAUSE BOOT\n\n\n\n"},
-              COMMON_FACTOR,
-              BGR_WHITE,
-              BGR_BLACK,
-              ALIGN_LEFT,
-              0,
-              NOACTION},
-             {{""},
-              COMMON_FACTOR,
-              BGR_WHITE,
-              BGR_BLACK,
-              COMMON,
-              0,
-              NOACTION}},
-        [DISPLAY_MENU_ORANGE] =
-            {{{"<!>"},
-              BIG_FACTOR,
-              BGR_ORANGE,
-              BGR_BLACK,
-              COMMON,
-              0,
-              NOACTION},
-             {{"\n\nThe boot loader is unlocked and software integrity cannot "
-               "be guaranteed. Any data stored on the device may be available "
-               "to attackers. "
-               "Do not store any sensitive data on the device.\n\n"
-               "Visit this link on another device:\n"},
-              COMMON_FACTOR,
-              BGR_WHITE,
-              BGR_BLACK,
-              COMMON,
-              0,
-              NOACTION},
-             {{"g.co/ABH\n\n\n"},
-              COMMON_FACTOR,
-              BGR_ORANGE,
-              BGR_BLACK,
-              COMMON,
-              0,
-              NOACTION},
-             {{"PRESS POWER KEY TO PAUSE BOOT\n\n\n\n"},
-              COMMON_FACTOR,
-              BGR_WHITE,
-              BGR_BLACK,
-              ALIGN_LEFT,
-              0,
-              NOACTION},
-             {{""},
-              COMMON_FACTOR,
-              BGR_WHITE,
-              BGR_BLACK,
-              COMMON,
-              0,
-              NOACTION}},
-        [DISPLAY_MENU_RED] =
-            {{{"<!>"},
-              BIG_FACTOR,
-              BGR_RED,
-              BGR_BLACK,
-              COMMON,
-              0,
-              NOACTION},
-             {{"\n\nYour device is corrupt. It can't be trusted and will not "
-               "boot\n\n"
-               "Visit this link on another device:\n"},
-              COMMON_FACTOR,
-              BGR_WHITE,
-              BGR_BLACK,
-              COMMON,
-              0,
-              NOACTION},
-             {{"g.co/ABH\n\n\n"},
-              COMMON_FACTOR,
-              BGR_RED,
-              BGR_BLACK,
-              COMMON,
-              0,
-              NOACTION},
-             {{""},
-              COMMON_FACTOR,
-              BGR_WHITE,
-              BGR_BLACK,
-              COMMON,
-              0,
-              NOACTION}},
-        [DISPLAY_MENU_EIO] =
-            {{{"<!>"},
-              BIG_FACTOR,
-              BGR_RED,
-              BGR_BLACK,
-              COMMON,
-              0,
-              NOACTION},
-             {{"\n\nYour device is corrupt. It can't be trusted and may "
-               "not work properly\n\n"
-               "Visit this link on another device:\n"},
-              COMMON_FACTOR,
-              BGR_WHITE,
-              BGR_BLACK,
-              COMMON,
-              0,
-              NOACTION},
-             {{"g.co/ABH\n\n\n"},
-              COMMON_FACTOR,
-              BGR_RED,
-              BGR_BLACK,
-              COMMON,
-              0,
-              NOACTION},
-             {{"PRESS POWER KEY TO CONTINUE\n\n\n\n"},
-              COMMON_FACTOR,
-              BGR_WHITE,
-              BGR_BLACK,
-              ALIGN_LEFT,
-              0,
-              NOACTION},
-             {{""},
-              COMMON_FACTOR,
-              BGR_WHITE,
-              BGR_BLACK,
-              COMMON,
-              0,
-              NOACTION}},
+STATIC CONST WARNING_SCREEN_INFO mWarningScreens[] = {
+        [DISPLAY_MENU_YELLOW] = {FASTBOOT_COLOR_YELLOW,
+                                 "Your device has loaded a different operating "
+                                 "system.",
+                                 "Press power button to pause"},
+        [DISPLAY_MENU_ORANGE] = {FASTBOOT_COLOR_ORANGE,
+                                 "The bootloader is unlocked and software "
+                                 "integrity cannot be guaranteed. Any data "
+                                 "stored on the device may be available to "
+                                 "attackers. Do not store any sensitive data "
+                                 "on the device.",
+                                 "Press power button to pause"},
+        [DISPLAY_MENU_RED] = {FASTBOOT_COLOR_ALERT,
+                              "Your device is corrupt. It can't be trusted and "
+                              "will not boot.",
+                              NULL},
+        [DISPLAY_MENU_EIO] = {FASTBOOT_COLOR_ALERT,
+                              "Your device is corrupt. It can't be trusted and "
+                              "may not work properly.",
+                              "Press power button to continue"},
 };
+
+STATIC MENU_MSG_INFO mNoticeMsgInfo = {
+    {""}, COMMON_FACTOR, BGR_WHITE, BGR_BLACK, COMMON, 0, NOACTION};
 
 STATIC MENU_MSG_INFO mOptionMenuMsgInfo[] = {
     {{"Options menu:\n"},
@@ -325,94 +198,6 @@ GetHexString (CHAR8 *Target, UINT8 *Source, UINTN Len)
 }
 
 /**
-
-Construct display output array.
-The caller should allocate the buffer properly before invoking this function.
-The assumption is display output and finger print have larger size than 22 and
-16.
-
-The target array starts with string "ID: " following with the fingerprint.
-Each 16 charcaters of fingerprint are shown in one line.
-If fingerprint size is too big, it only copies the number of characters
-that matches the output size.
-
-Eaxmple output:
-
-ID: 3F957EBAD2EE02F2
-    CD23ED905C51913D
-    4E9AAA2C5A4A1AE8
-    0F9D6BF727593F14
-
-@param[out] *target    Pointer to the output array
-@param[in]  target_len Size of output
-@param[in]  *source    Pointer to the input array
-@param[in]  source_len Size of input
-
-**/
-STATIC VOID
-GetDisplayOutPut (CHAR8 *Target,
-                  UINTN TargetLen,
-                  CHAR8 *Source,
-                  UINTN SourceLen)
-{
-  UINTN LastLineCharsCount = 0;
-  UINTN TargetIndex = 0;
-  UINTN SourceIndex = 0;
-  UINTN LineNum = 0;
-  UINTN FinalLen = 0;
-
-  /* First line starts with 4 characters of "ID: ",
-     other lines start with 4 spaces to make the length of each line 21
-  */
-  CONST CHAR8 Id[] = "ID: ";
-  CONST CHAR8 StartlineSpace[] = "    ";
-
-  /* Each line contains 21 characters (4 spaces in the beginning),
-  16 characters from fingerprint, one character for endline */
-  UINTN NumberOfLines = SourceLen / FINGERPRINT_LINE_LEN +
-                        ((SourceLen % FINGERPRINT_LINE_LEN == 0 ? 0 : 1));
-
-  /* each line contains 4 spaces at the beginning and one endline
-     character at the end */
-  FinalLen = (AsciiStrLen (Id) + 1) * (NumberOfLines) + SourceLen;
-
-  /* if final size is bigger that display output size,
-     reduce the numbe of lines,
-     one character is needed for NULL character */
-  while (FinalLen > TargetLen - 1) {
-    NumberOfLines--;
-    FinalLen = FinalLen - FINGERPRINT_FORMATED_LINE_LEN;
-    SourceLen = SourceLen - FINGERPRINT_LINE_LEN;
-  }
-
-  for (LineNum = 0; LineNum < NumberOfLines; LineNum++) {
-    if (LineNum == 0) {
-      gBS->CopyMem (Target + TargetIndex, (VOID *)Id, AsciiStrLen (Id));
-    } else {
-      gBS->CopyMem (Target + TargetIndex, (VOID *)StartlineSpace,
-                    AsciiStrLen (StartlineSpace));
-    }
-    TargetIndex = TargetIndex + AsciiStrLen (Id);
-    if ((SourceLen - SourceIndex) >= FINGERPRINT_LINE_LEN) {
-      gBS->CopyMem (Target + TargetIndex, Source + SourceIndex,
-                    FINGERPRINT_LINE_LEN);
-      TargetIndex = TargetIndex + FINGERPRINT_LINE_LEN;
-      SourceIndex = SourceIndex + FINGERPRINT_LINE_LEN;
-    } else {
-      LastLineCharsCount = SourceLen % FINGERPRINT_LINE_LEN;
-      gBS->CopyMem (Target + TargetIndex, Source + SourceIndex,
-                    LastLineCharsCount);
-      TargetIndex = TargetIndex + LastLineCharsCount;
-      SourceIndex = SourceIndex + LastLineCharsCount;
-    }
-    Target[TargetIndex] = '\n';
-    TargetIndex = TargetIndex + 1;
-  }
-  /* NULL terminat the target array */
-  Target[TargetIndex] = '\0';
-}
-
-/**
 Draw the verified boot option menu
 @param[out] OptionMenuInfo    The option info
 @retval     EFI_SUCCESS       The entry point is executed successfully.
@@ -464,34 +249,41 @@ VerifiedBootOptionMenuShowScreen (OPTION_MENU_INFO *OptionMenuInfo)
 EFI_STATUS
 VerifiedBootMenuUpdateShowScreen (OPTION_MENU_INFO *OptionMenuInfo)
 {
-  EFI_STATUS Status = EFI_SUCCESS;
-  UINT32 Location = OptionMenuInfo->Info.MsgInfo->Location;
-  UINT32 Height = 0;
-  MENU_MSG_INFO *MsgStrInfo = NULL;
+  CONST CHAR8 *Prompt = mWarningScreens[OptionMenuInfo->Info.MenuType].Prompt;
+  EFI_STATUS Status;
 
-  MsgStrInfo = AllocateZeroPool (sizeof (MENU_MSG_INFO));
-  if (MsgStrInfo == NULL) {
-    DEBUG ((EFI_D_ERROR, "Failed to allocate zero pool.\n"));
-    Status = EFI_OUT_OF_RESOURCES;
-    goto Exit;
-  }
-
-  SetMenuMsgInfo (MsgStrInfo, "PRESS POWER KEY TO CONTINUE", COMMON_FACTOR,
-                  BGR_WHITE, BGR_BLACK, ALIGN_LEFT, Location, 0);
-  Status = DrawMenu (MsgStrInfo, &Height);
+  Status = DrawFastbootSelection (
+      "Press power button to continue",
+      GetFastbootTextWidth (Prompt, FASTBOOT_TEXT_LARGE));
   if (Status != EFI_SUCCESS)
-    goto Exit;
+    return Status;
 
   OptionMenuInfo->Info.TimeoutTime = 60;
   OptionMenuInfo->Info.MsgInfo->Action = POWEROFF;
 
-Exit:
-  if (MsgStrInfo) {
-    FreePool (MsgStrInfo);
-    MsgStrInfo = NULL;
+  return Status;
+}
+
+STATIC VOID
+DrawFingerprintId (UINT32 Baseline)
+{
+  UINT8 FingerPrint[MAX_MSG_SIZE];
+  UINTN FingerPrintLen = 0;
+  CHAR8 Hex[FINGERPRINT_ID_BYTES * 2 + 1];
+  CHAR8 Id[MAX_RSP_SIZE];
+
+  if (GetCertFingerPrint (FingerPrint, ARRAY_SIZE (FingerPrint),
+                          &FingerPrintLen) == EFI_SUCCESS &&
+      FingerPrintLen >= FINGERPRINT_ID_BYTES) {
+    GetHexString (Hex, FingerPrint, FINGERPRINT_ID_BYTES);
+    Hex[FINGERPRINT_ID_BYTES * 2] = '\0';
+    AsciiSPrint (Id, sizeof (Id), "ID: %a", Hex);
+  } else {
+    AsciiSPrint (Id, sizeof (Id), "ID: unsupported");
   }
 
-  return Status;
+  DrawFastbootText (Id, FASTBOOT_TEXT_LARGE, FASTBOOT_TEXT_X, Baseline,
+                    FASTBOOT_COLOR_WHITE);
 }
 
 /**
@@ -505,79 +297,51 @@ EFI_STATUS
 VerifiedBootMenuShowScreen (OPTION_MENU_INFO *OptionMenuInfo,
                             DISPLAY_MENU_TYPE Type)
 {
-  EFI_STATUS Status = EFI_SUCCESS;
-  UINT32 Location = 0;
-  UINT32 Height = 0;
+  CONST WARNING_SCREEN_INFO *Screen;
+  EFI_STATUS Status;
+  UINT32 Baseline;
+  UINT32 LineHeight = GetFastbootLineHeight (FASTBOOT_TEXT_LARGE);
 
+  if (Type >= ARRAY_SIZE (mWarningScreens))
+    return EFI_INVALID_PARAMETER;
+
+  Screen = &mWarningScreens[Type];
   ZeroMem (&OptionMenuInfo->Info, sizeof (MENU_OPTION_ITEM_INFO));
 
-  mMenuMsgInfo[Type].WarningTitle.Location = Location;
-  Status = DrawMenu (&mMenuMsgInfo[Type].WarningTitle, &Height);
-  if (Status != EFI_SUCCESS)
-    return Status;
-  Location += Height;
+  FillRect (0, 0, GetScreenWidth (), GetScreenHeight (), BGR_BLACK);
 
-  mMenuMsgInfo[Type].WarningMsg.Location = Location;
-  Status = DrawMenu (&mMenuMsgInfo[Type].WarningMsg, &Height);
-  if (Status != EFI_SUCCESS)
-    return Status;
-  Location += Height;
-
-  mMenuMsgInfo[Type].UrlMsg.Location = Location;
-  Status = DrawMenu (&mMenuMsgInfo[Type].UrlMsg, &Height);
-  if (Status != EFI_SUCCESS)
-    return Status;
-  Location += Height;
-
-  OptionMenuInfo->Info.MsgInfo = &mMenuMsgInfo[Type].NoticeMsg;
-  OptionMenuInfo->Info.MsgInfo->Location = Location;
-  Status = DrawMenu (OptionMenuInfo->Info.MsgInfo, &Height);
-  if (Status != EFI_SUCCESS)
-    return Status;
-  Location += Height;
-
-  if (Type == DISPLAY_MENU_YELLOW) {
-    UINT8 FingerPrint[MAX_MSG_SIZE];
-    UINTN FingerPrintLen = 0;
-
-    mMenuMsgInfo[Type].Fingerprint.Location = Location;
-
-    Status = GetCertFingerPrint (FingerPrint, ARRAY_SIZE (FingerPrint),
-                                 &FingerPrintLen);
-    if (Status == EFI_SUCCESS) {
-      UINTN DisplayStrLen = 0;
-      CHAR8 *DisplayStr = NULL;
-
-      /* Each bytes needs two characters to be shown on display */
-      DisplayStrLen = FingerPrintLen * 2;
-      DisplayStr = AllocateZeroPool (DisplayStrLen);
-      if (DisplayStr == NULL) {
-        return EFI_OUT_OF_RESOURCES;
-      }
-      /* Convert the fingerprint to a charcater string */
-      GetHexString (DisplayStr, FingerPrint, FingerPrintLen);
-      /* Save fingerprint in a formated string for display */
-      GetDisplayOutPut (mMenuMsgInfo[Type].Fingerprint.Msg, MAX_MSG_SIZE,
-                        DisplayStr, DisplayStrLen);
-      FreePool (DisplayStr);
-      DisplayStr = NULL;
-    } else {
-      AsciiSPrint (mMenuMsgInfo[Type].Fingerprint.Msg, MAX_MSG_SIZE, "ID: %a\n",
-                   "unsupported");
-    }
-    Status = DrawMenu (&mMenuMsgInfo[Type].Fingerprint, &Height);
-    if (Status != EFI_SUCCESS)
-      return Status;
+  if (Screen->Prompt != NULL) {
+    DrawFastbootKeyGuides (FALSE);
+    DrawFastbootSelection (Screen->Prompt, 0);
   }
 
+  Status = DrawFastbootWarningIcon (FASTBOOT_WARNING_X, FASTBOOT_WARNING_Y,
+                                    Screen->Color);
+  if (Status != EFI_SUCCESS)
+    return Status;
+
+  Baseline = DrawFastbootParagraph (Screen->Message, FASTBOOT_TEXT_LARGE,
+                                    FASTBOOT_TEXT_BASELINE,
+                                    FASTBOOT_COLOR_WHITE);
+  Baseline = DrawFastbootParagraph ("\nVisit this link on another device:",
+                                    FASTBOOT_TEXT_LARGE, Baseline,
+                                    FASTBOOT_COLOR_WHITE);
+  DrawFastbootText ("g.co/ABH", FASTBOOT_TEXT_LARGE, FASTBOOT_TEXT_X, Baseline,
+                    Screen->Color);
+
+  if (Type == DISPLAY_MENU_YELLOW)
+    DrawFingerprintId (Baseline + 2 * LineHeight);
+
+  mNoticeMsgInfo.Action = NOACTION;
+  OptionMenuInfo->Info.MsgInfo = &mNoticeMsgInfo;
   OptionMenuInfo->Info.MenuType = Type;
-  /* Initialize the time out time */
+
   if (Type == DISPLAY_MENU_RED || Type == DISPLAY_MENU_EIO)
     OptionMenuInfo->Info.TimeoutTime = 30;
   else
     OptionMenuInfo->Info.TimeoutTime = 10;
 
-  return Status;
+  return EFI_SUCCESS;
 }
 
 /**

@@ -50,144 +50,56 @@ STATIC UNLOCK_INFO mUnlockInfo[] = {
         [DISPLAY_MENU_UNLOCK_CRITICAL] = {UNLOCK_CRITICAL, TRUE},
 };
 
+STATIC CONST CHAR8 mUnlockWarning[] =
+    "By unlocking the bootloader, you will be able to install custom "
+    "operating system on this phone. A custom OS is not subject to the same "
+    "level of testing as the original OS, and can cause your phone and "
+    "installed applications to stop working properly.\n\n\n"
+    "Software integrity cannot be guaranteed with a custom OS, so any data "
+    "stored on the phone while the bootloader is unlocked may be at risk. "
+    "To prevent unauthorized access to your personal data, unlocking the "
+    "bootloader will also delete all personal data on your phone.";
+
+STATIC CONST CHAR8 mLockWarning[] =
+    "If you lock the bootloader, you will not be able to install custom "
+    "operating system on this phone.\n\n\n"
+    "To prevent unauthorized access to your personal data, locking the "
+    "bootloader will also delete all personal data on your phone.";
+
 STATIC MENU_MSG_INFO mUnlockMenuMsgInfo[] = {
-    {{"<!>"}, BIG_FACTOR, BGR_RED, BGR_BLACK, COMMON, 0, NOACTION},
-    {{"\n\nBy unlocking the bootloader, you will be able to install "
-      "custom operating system on this phone. "
-      "A custom OS is not subject to the same level of testing "
-      "as the original OS, and can cause your phone "
-      "and installed applications to stop working properly.\n"},
-     COMMON_FACTOR,
-     BGR_WHITE,
-     BGR_BLACK,
-     COMMON,
-     0,
-     NOACTION},
-    {{"\nSoftware integrity cannot be guaranteed with a custom OS, "
-      "so any data stored on the phone while the bootloader "
-      "is unlocked may be at risk. "},
-     COMMON_FACTOR,
-     BGR_WHITE,
-     BGR_BLACK,
-     COMMON,
-     0,
-     NOACTION},
-    {{"To prevent unauthorized access to your personal data, "
-      "unlocking the bootloader will also delete all personal "
-      "data on your phone.\n"},
-     COMMON_FACTOR,
-     BGR_WHITE,
-     BGR_BLACK,
-     COMMON,
-     0,
-     NOACTION},
-    {{"\nPress the Volume keys to select whether to unlock the bootloader, "
-      "then the Power Button to continue.\n\n"},
-     COMMON_FACTOR,
-     BGR_WHITE,
-     BGR_BLACK,
-     COMMON,
-     0,
-     NOACTION},
-    {{"__________"},
-     COMMON_FACTOR,
-     BGR_WHITE,
-     BGR_BLACK,
-     LINEATION,
-     0,
-     NOACTION},
-    {{"DO NOT UNLOCK THE BOOTLOADER"},
-     COMMON_FACTOR,
+    {{"Do not unlock the bootloader"},
+     BIG_FACTOR,
      BGR_WHITE,
      BGR_BLACK,
      OPTION_ITEM,
      0,
      RESTART},
-    {{"__________"},
-     COMMON_FACTOR,
-     BGR_WHITE,
-     BGR_BLACK,
-     LINEATION,
-     0,
-     NOACTION},
-    {{"UNLOCK THE BOOTLOADER"},
-     COMMON_FACTOR,
+
+    {{"Unlock the bootloader"},
+     BIG_FACTOR,
      BGR_WHITE,
      BGR_BLACK,
      OPTION_ITEM,
      0,
      RECOVER},
-    {{"__________"},
-     COMMON_FACTOR,
-     BGR_WHITE,
-     BGR_BLACK,
-     LINEATION,
-     0,
-     NOACTION},
 };
 
 STATIC MENU_MSG_INFO mLockMenuMsgInfo[] = {
-    {{"<!>"}, BIG_FACTOR, BGR_RED, BGR_BLACK, COMMON, 0, NOACTION},
-    {{"\n\nIf you lock the bootloader, you will not be able to install "
-      "custom operating system on this phone.\n"},
-     COMMON_FACTOR,
-     BGR_WHITE,
-     BGR_BLACK,
-     COMMON,
-     0,
-     NOACTION},
-    {{"\nTo prevent unauthorized access to your personal data, "
-      "locking the bootloader will also delete all personal "
-      "data on your phone.\n"},
-     COMMON_FACTOR,
-     BGR_WHITE,
-     BGR_BLACK,
-     COMMON,
-     0,
-     NOACTION},
-    {{"\nPress the Volume keys to select whether to "
-      "unlock the bootloader, then the power button to continue.\n\n"},
-     COMMON_FACTOR,
-     BGR_WHITE,
-     BGR_BLACK,
-     COMMON,
-     0,
-     NOACTION},
-    {{"__________"},
-     COMMON_FACTOR,
-     BGR_WHITE,
-     BGR_BLACK,
-     LINEATION,
-     0,
-     NOACTION},
-    {{"DO NOT LOCK THE BOOTLOADER"},
-     COMMON_FACTOR,
+    {{"Do not lock the bootloader"},
+     BIG_FACTOR,
      BGR_WHITE,
      BGR_BLACK,
      OPTION_ITEM,
      0,
      RESTART},
-    {{"__________"},
-     COMMON_FACTOR,
-     BGR_WHITE,
-     BGR_BLACK,
-     LINEATION,
-     0,
-     NOACTION},
-    {{"LOCK THE BOOTLOADER"},
-     COMMON_FACTOR,
+
+    {{"Lock the bootloader"},
+     BIG_FACTOR,
      BGR_WHITE,
      BGR_BLACK,
      OPTION_ITEM,
      0,
      RECOVER},
-    {{"__________"},
-     COMMON_FACTOR,
-     BGR_WHITE,
-     BGR_BLACK,
-     LINEATION,
-     0,
-     NOACTION},
 };
 
 /**
@@ -230,6 +142,34 @@ Exit:
 }
 
 /**
+  Update the selected unlock option
+  @param[in] MenuInfo    The unlock menu info
+  @retval EFI_SUCCESS    The entry point is executed successfully.
+  @retval other          Some error occurs when executing this entry point.
+ **/
+EFI_STATUS
+UpdateUnlockOptionItem (OPTION_MENU_INFO *MenuInfo)
+{
+  MENU_MSG_INFO *MsgInfo = MenuInfo->Info.MsgInfo;
+  UINT32 Index = MenuInfo->Info.OptionIndex;
+  UINT32 MaxWidth = 0;
+  UINT32 Width;
+  UINT32 i;
+
+  if (Index >= MenuInfo->Info.OptionNum)
+    return EFI_INVALID_PARAMETER;
+
+  for (i = 0; i < MenuInfo->Info.OptionNum; i++) {
+    Width = GetFastbootTextWidth (MsgInfo[i].Msg, FASTBOOT_TEXT_LARGE);
+    if (Width > MaxWidth)
+      MaxWidth = Width;
+  }
+
+  return DrawFastbootSelection (MsgInfo[MenuInfo->Info.OptionItems[Index]].Msg,
+                                MaxWidth);
+}
+
+/**
   Draw the unlock menu
   @param[in] type               Unlock menu type
   @param[out] OptionMenuInfo    Unlock option info
@@ -241,36 +181,14 @@ UnlockMenuShowScreen (OPTION_MENU_INFO *OptionMenuInfo,
                       INTN Type,
                       BOOLEAN Value)
 {
-  EFI_STATUS Status = EFI_SUCCESS;
-  UINT32 Location = 0;
-  UINT32 Height = 0;
-  UINT32 i = 0;
-  UINT32 j = 0;
-  UINT32 MaxLine = 0;
+  EFI_STATUS Status;
+  UINT32 i;
 
   ZeroMem (&OptionMenuInfo->Info, sizeof (MENU_OPTION_ITEM_INFO));
 
-  if (Value) {
-    OptionMenuInfo->Info.MsgInfo = mUnlockMenuMsgInfo;
-    MaxLine = ARRAY_SIZE (mUnlockMenuMsgInfo);
-  } else {
-    OptionMenuInfo->Info.MsgInfo = mLockMenuMsgInfo;
-    MaxLine = ARRAY_SIZE (mLockMenuMsgInfo);
-  }
-
-  for (i = 0; i < MaxLine; i++) {
-    if (OptionMenuInfo->Info.MsgInfo[i].Attribute == OPTION_ITEM) {
-      if (j < UNLOCK_OPTION_NUM) {
-        OptionMenuInfo->Info.OptionItems[j] = i;
-        j++;
-      }
-    }
-    OptionMenuInfo->Info.MsgInfo[i].Location = Location;
-    Status = DrawMenu (&OptionMenuInfo->Info.MsgInfo[i], &Height);
-    if (Status != EFI_SUCCESS)
-      return Status;
-    Location += Height;
-  }
+  OptionMenuInfo->Info.MsgInfo = Value ? mUnlockMenuMsgInfo : mLockMenuMsgInfo;
+  for (i = 0; i < UNLOCK_OPTION_NUM; i++)
+    OptionMenuInfo->Info.OptionItems[i] = i;
 
   if (Type == UNLOCK) {
     OptionMenuInfo->Info.MenuType = DISPLAY_MENU_UNLOCK;
@@ -283,11 +201,22 @@ UnlockMenuShowScreen (OPTION_MENU_INFO *OptionMenuInfo,
   }
 
   OptionMenuInfo->Info.OptionNum = UNLOCK_OPTION_NUM;
+  OptionMenuInfo->Info.OptionIndex = 0;
 
-  /* Initialize the option index */
-  OptionMenuInfo->Info.OptionIndex = UNLOCK_OPTION_NUM;
+  FillRect (0, 0, GetScreenWidth (), GetScreenHeight (), BGR_BLACK);
+  DrawFastbootKeyGuides (TRUE);
+  DrawFastbootVolumeHint ();
 
-  return Status;
+  Status = DrawFastbootWarningIcon (FASTBOOT_WARNING_X, FASTBOOT_WARNING_Y,
+                                    FASTBOOT_COLOR_ALERT);
+  if (EFI_ERROR (Status))
+    return Status;
+
+  DrawFastbootParagraph (Value ? mUnlockWarning : mLockWarning,
+                         Value ? FASTBOOT_TEXT_SMALL : FASTBOOT_TEXT_LARGE,
+                         FASTBOOT_TEXT_BASELINE, FASTBOOT_COLOR_WHITE);
+
+  return UpdateUnlockOptionItem (OptionMenuInfo);
 }
 
 /**

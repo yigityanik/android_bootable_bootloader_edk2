@@ -29,6 +29,8 @@
 #ifndef _UNLOCKMENU_H_
 #define _UNLOCKMENU_H_
 
+#include <Library/DrawUI.h>
+
 typedef struct {
   INTN UnlockType;
   BOOLEAN UnlockValue;
@@ -38,4 +40,6 @@ VOID
 ResetDeviceUnlockStatus (INTN Type);
 EFI_STATUS
 DisplayUnlockMenu (INTN Type, BOOLEAN Value);
+EFI_STATUS
+UpdateUnlockOptionItem (OPTION_MENU_INFO *MenuInfo);
 #endif

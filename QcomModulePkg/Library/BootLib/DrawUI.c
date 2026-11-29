@@ -389,12 +389,12 @@ EdgeFunction (INT64 Ax, INT64 Ay, INT64 Bx, INT64 By, INT64 Px, INT64 Py)
 }
 
 EFI_STATUS
-DrawFastbootWarningIcon (UINT32 X, UINT32 Y)
+DrawFastbootWarningIcon (UINT32 X, UINT32 Y, UINT32 Rgb)
 {
   STATIC CONST INT32 Triangle[] = {238, 39, 460, 417, 18, 417};
   STATIC CONST INT32 Holes[][4] = {{222, 198, 258, 276}, {222, 318, 258, 360}};
   EFI_GRAPHICS_OUTPUT_BLT_PIXEL *Buffer;
-  EFI_GRAPHICS_OUTPUT_BLT_PIXEL Red = RgbToBltPixel (0xE53935);
+  EFI_GRAPHICS_OUTPUT_BLT_PIXEL Color = RgbToBltPixel (Rgb);
   UINT32 Size = FASTBOOT_WARNING_ICON_SIZE;
   UINT32 Px;
   UINT32 Py;
@@ -439,7 +439,7 @@ DrawFastbootWarningIcon (UINT32 X, UINT32 Y)
       }
 
       if (Hits != 0)
-        BlendPixel (&Buffer[Py * Size + Px], Red,
+        BlendPixel (&Buffer[Py * Size + Px], Color,
                     Hits * 255 / (SUBPIXEL_COUNT * SUBPIXEL_COUNT));
     }
   }
@@ -519,6 +519,128 @@ DrawFastbootVolumeArrow (UINT32 X, UINT32 Y, BOOLEAN Up)
   return Status;
 }
 
+
+STATIC UINT32
+GetPowerKeyY (VOID)
+{
+  return GetResolutionHeight () * 230 / 1000;
+}
+
+VOID
+DrawFastbootKeyGuides (BOOLEAN WithVolumeKeys)
+{
+  UINT32 Height = GetResolutionHeight ();
+
+  if (WithVolumeKeys) {
+    DrawFastbootVolumeArrow (0,
+                             Height * 245 / 1000 -
+                                 FASTBOOT_VOLUME_ARROW_SIZE / 2,
+                             TRUE);
+    DrawFastbootVolumeArrow (0,
+                             Height * 315 / 1000 -
+                                 FASTBOOT_VOLUME_ARROW_SIZE / 2,
+                             FALSE);
+  }
+
+  DrawFastbootPowerTab (GetResolutionWidth () - FASTBOOT_POWER_TAB_WIDTH,
+                        GetPowerKeyY () - FASTBOOT_POWER_TAB_HEIGHT / 2, TRUE);
+}
+
+VOID
+DrawFastbootVolumeHint (VOID)
+{
+  UINT32 Baseline = FASTBOOT_HINT_BASELINE;
+
+  DrawFastbootText ("Press Volume keys to", FASTBOOT_TEXT_SMALL,
+                    FASTBOOT_HINT_X, Baseline, FASTBOOT_COLOR_GRAY);
+  Baseline += GetFastbootLineHeight (FASTBOOT_TEXT_SMALL);
+  DrawFastbootText ("select different menu", FASTBOOT_TEXT_SMALL,
+                    FASTBOOT_HINT_X, Baseline, FASTBOOT_COLOR_GRAY);
+}
+
+EFI_STATUS
+DrawFastbootSelection (CONST CHAR8 *Text, UINT32 ClearWidth)
+{
+  UINT32 RightX = GetResolutionWidth () - FASTBOOT_SELECTION_MARGIN;
+  UINT32 Baseline = GetPowerKeyY () + FASTBOOT_SELECTION_CAP_OFFSET;
+  UINT32 Width = GetFastbootTextWidth (Text, FASTBOOT_TEXT_LARGE);
+
+  if (ClearWidth < Width)
+    ClearWidth = Width;
+  if (ClearWidth > RightX)
+    ClearWidth = RightX;
+
+  FillRect (RightX - ClearWidth,
+            Baseline - GetFastbootTextAscent (FASTBOOT_TEXT_LARGE),
+            ClearWidth, GetFastbootTextHeight (FASTBOOT_TEXT_LARGE),
+            BGR_BLACK);
+
+  return DrawFastbootText (Text, FASTBOOT_TEXT_LARGE, RightX - Width, Baseline,
+                           FASTBOOT_COLOR_WHITE);
+}
+
+UINT32
+DrawFastbootParagraph (CONST CHAR8 *Text,
+                       UINT32 Size,
+                       UINT32 Baseline,
+                       UINT32 Rgb)
+{
+  CHAR8 Line[MAX_MSG_SIZE];
+  UINT32 MaxWidth = GetResolutionWidth () - 2 * FASTBOOT_TEXT_X;
+  UINT32 LineHeight = GetFastbootLineHeight (Size);
+  UINTN LineLen = 0;
+  UINTN WordStart;
+  UINTN WordLen;
+  UINTN i = 0;
+
+  if (Text == NULL)
+    return Baseline;
+
+  while (TRUE) {
+    if (Text[i] == '\0' || Text[i] == '\n') {
+      Line[LineLen] = '\0';
+      if (LineLen != 0)
+        DrawFastbootText (Line, Size, FASTBOOT_TEXT_X, Baseline, Rgb);
+      if (Text[i] == '\0')
+        return Baseline + (LineLen != 0 ? LineHeight : 0);
+      Baseline += LineHeight;
+      LineLen = 0;
+      i++;
+      continue;
+    }
+
+    if (Text[i] == ' ') {
+      i++;
+      continue;
+    }
+
+    WordStart = i;
+    while (Text[i] != '\0' && Text[i] != '\n' && Text[i] != ' ')
+      i++;
+    WordLen = i - WordStart;
+
+    if (LineLen != 0) {
+      if (LineLen + 1 + WordLen < sizeof (Line)) {
+        Line[LineLen] = ' ';
+        CopyMem (&Line[LineLen + 1], &Text[WordStart], WordLen);
+        Line[LineLen + 1 + WordLen] = '\0';
+        if (GetFastbootTextWidth (Line, Size) <= MaxWidth) {
+          LineLen += 1 + WordLen;
+          continue;
+        }
+      }
+      Line[LineLen] = '\0';
+      DrawFastbootText (Line, Size, FASTBOOT_TEXT_X, Baseline, Rgb);
+      Baseline += LineHeight;
+      LineLen = 0;
+    }
+
+    if (WordLen >= sizeof (Line))
+      WordLen = sizeof (Line) - 1;
+    CopyMem (Line, &Text[WordStart], WordLen);
+    LineLen = WordLen;
+  }
+}
 
 EFI_STATUS
 FillRect (UINT32 X,

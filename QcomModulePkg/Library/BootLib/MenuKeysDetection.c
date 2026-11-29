@@ -184,6 +184,15 @@ UpdateBackground (OPTION_MENU_INFO *MenuInfo,
   }
 }
 
+STATIC BOOLEAN
+IsUnlockMenu (UINT32 MenuType)
+{
+  return MenuType == DISPLAY_MENU_UNLOCK ||
+         MenuType == DISPLAY_MENU_UNLOCK_CRITICAL ||
+         MenuType == DISPLAY_MENU_LOCK ||
+         MenuType == DISPLAY_MENU_LOCK_CRITICAL;
+}
+
 /* Update select option's background when volume up key is pressed */
 STATIC VOID
 MenuVolumeUpFunc (OPTION_MENU_INFO *MenuInfo)
@@ -208,6 +217,9 @@ MenuVolumeUpFunc (OPTION_MENU_INFO *MenuInfo)
       DEBUG ((EFI_D_ERROR, "Failed to update fastboot option item\n"));
       return;
     }
+  } else if (IsUnlockMenu (MenuInfo->Info.MenuType)) {
+    if (UpdateUnlockOptionItem (MenuInfo) != EFI_SUCCESS)
+      DEBUG ((EFI_D_ERROR, "Failed to update unlock option item\n"));
   } else {
     UpdateBackground (MenuInfo, LastIndex, CurentIndex);
   }
@@ -237,6 +249,9 @@ MenuVolumeDownFunc (OPTION_MENU_INFO *MenuInfo)
       DEBUG ((EFI_D_ERROR, "Failed to update fastboot option item\n"));
       return;
     }
+  } else if (IsUnlockMenu (MenuInfo->Info.MenuType)) {
+    if (UpdateUnlockOptionItem (MenuInfo) != EFI_SUCCESS)
+      DEBUG ((EFI_D_ERROR, "Failed to update unlock option item\n"));
   } else {
     UpdateBackground (MenuInfo, LastIndex, CurentIndex);
   }
