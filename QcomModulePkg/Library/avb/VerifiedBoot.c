@@ -587,7 +587,9 @@ LoadImageAndAuthVB1 (BootInfo *Info)
   GUARD (LoadImageNoAuth (Info));
 
   device_info_vb_t DevInfo_vb;
-  DevInfo_vb.is_unlocked = IsUnlocked ();
+  /* Relock: let the VB library treat the device as unlocked so an unsigned
+   * image yields ORANGE instead of RED; BootState is forced to GREEN below. */
+  DevInfo_vb.is_unlocked = IsUnlocked () || IsOemRelockPermissive ();
   DevInfo_vb.is_unlock_critical = IsUnlockCritical ();
   Status = Info->VbIntf->VBDeviceInit (Info->VbIntf,
                                        (device_info_vb_t *)&DevInfo_vb);
