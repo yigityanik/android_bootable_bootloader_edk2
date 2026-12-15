@@ -1781,18 +1781,14 @@ CmdFlash (IN CONST CHAR8 *arg, IN VOID *data, IN UINT32 sz)
   }
   AsciiStrToUnicodeStr (arg, PartitionName);
 
-  if ((GetAVBVersion () == AVB_LE) ||
-      ((GetAVBVersion () != AVB_LE) &&
-      (TargetBuildVariantUser ()))) {
-    if (!IsUnlocked ()) {
-      FastbootFail ("Flashing is not allowed in Lock State");
-      return;
-    }
+  if (!IsUnlocked ()) {
+    FastbootFail ("Flashing is not allowed in Lock State");
+    return;
+  }
 
-    if (!IsUnlockCritical () && IsCriticalPartition (PartitionName)) {
-      FastbootFail ("Flashing is not allowed for Critical Partitions\n");
-      return;
-    }
+  if (!IsUnlockCritical () && IsCriticalPartition (PartitionName)) {
+    FastbootFail ("Flashing is not allowed for Critical Partitions\n");
+    return;
   }
 
   if (IsVirtualAbOtaSupported ()) {
@@ -2069,18 +2065,14 @@ CmdErase (IN CONST CHAR8 *arg, IN VOID *data, IN UINT32 sz)
   AsciiStrToUnicodeStr (arg, PartitionName);
 
 
-  if ((GetAVBVersion () == AVB_LE) ||
-      ((GetAVBVersion () != AVB_LE) &&
-      (TargetBuildVariantUser ()))) {
-    if (!IsUnlocked ()) {
-      FastbootFail ("Erase is not allowed in Lock State");
-      return;
-    }
+  if (!IsUnlocked ()) {
+    FastbootFail ("Erase is not allowed in Lock State");
+    return;
+  }
 
-    if (!IsUnlockCritical () && IsCriticalPartition (PartitionName)) {
-      FastbootFail ("Erase is not allowed for Critical Partitions\n");
-      return;
-    }
+  if (!IsUnlockCritical () && IsCriticalPartition (PartitionName)) {
+    FastbootFail ("Erase is not allowed for Critical Partitions\n");
+    return;
   }
 
   if (IsVirtualAbOtaSupported ()) {
@@ -2169,7 +2161,7 @@ CmdSetActive (CONST CHAR8 *Arg, VOID *Data, UINT32 Size)
   Slot NewSlot = {{0}};
   EFI_STATUS Status;
 
-  if (TargetBuildVariantUser () && !IsUnlocked ()) {
+  if (!IsUnlocked ()) {
     FastbootFail ("Slot Change is not allowed in Lock State\n");
     return;
   }
